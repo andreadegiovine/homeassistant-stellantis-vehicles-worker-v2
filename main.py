@@ -105,7 +105,7 @@ async def start_browser():
 
 @app.on_event("startup")
 async def startup():
-    log_process("Diagnostic build: stage-logs-v1", "startup", True)
+    log_process("Diagnostic build: stage-logs-v2-codewait", "startup", True)
     async with browser_lock:
         await start_browser()
 
@@ -150,6 +150,7 @@ async def fetch(request: Request):
     log_start_process(process_id)
     context = None
     captured_code = None
+    code_received = asyncio.Event()
 
     try:
         payload = await trace_step('request.json', request.json(), process_id)
@@ -204,6 +205,7 @@ async def fetch(request: Request):
                         code = params.get("code")
                         if code:
                             captured_code = code
+                            code_received.set()
                             log_process("Code captured!", process_id)
                     except Exception as e:
                         log_process(f"URL parse error: {e}", process_id)
@@ -241,8 +243,8 @@ async def fetch(request: Request):
             await trace_step('page.click:authorize', page.click(SELECTORS["authorize"]), process_id)
 
             log_process("Waiting for code capture...", process_id)
-            await trace_step('asyncio.wait_for', asyncio.wait_for(
-                asyncio.to_thread(lambda: captured_code),
+            await trace_step('oauth.code_received', asyncio.wait_for(
+                code_received.wait(),
                 timeout=timeout_page / 1000
             ), process_id)
 
