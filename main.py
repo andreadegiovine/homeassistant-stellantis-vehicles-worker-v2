@@ -20,9 +20,35 @@ playwright = None
 browser = None
 browser_lock = asyncio.Lock()
 
-def log_process(message, process_id, force=force_debug):
-    if force:
-        print(f"[{process_id}] {message}")
+def log_process(message, process_id, force=None):
+    # Diagnostic build: always log, with no URLs or raw exception messages.
+    if message.startswith("Navigating to login:"):
+        message = "Navigating to login"
+    elif message.startswith("Error:"):
+        message = "Login failed; see FAIL stage above"
+    elif message.startswith("Response:"):
+        message = "Returning error response"
+    elif message.startswith("URL parse error:"):
+        message = "Callback URL parse error"
+    elif message.startswith("Restarting browser:"):
+        message = "Restarting browser after health-check error"
+    timestamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    print(f"{timestamp} [{process_id}] {message}", flush=True)
+
+
+async def trace_step(stage, operation, process_id):
+    started = time.perf_counter()
+    log_process(f"START {stage}", process_id)
+    try:
+        result = await operation
+    except BaseException as exc:
+        log_process(
+            f"FAIL {stage} after {time.perf_counter() - started:.2f}s "
+            f"({type(exc).__name__})", process_id
+        )
+        raise
+    log_process(f"DONE {stage} after {time.perf_counter() - started:.2f}s", process_id)
+    return result
 
 def log_start_process(process_id):
     global process_start
@@ -79,6 +105,7 @@ async def start_browser():
 
 @app.on_event("startup")
 async def startup():
+    log_process("Diagnostic build: stage-logs-v1", "startup", True)
     async with browser_lock:
         await start_browser()
 
@@ -125,7 +152,7 @@ async def fetch(request: Request):
     captured_code = None
 
     try:
-        payload = await request.json()
+        payload = await trace_step('request.json', request.json(), process_id)
         url = payload.get("url")
         email = payload.get("email")
         password = payload.get("password")
@@ -136,18 +163,21 @@ async def fetch(request: Request):
         if not url or not email or not password:
             return http_response("Missing required params", process_id)
 
+        lock_started = time.perf_counter()
+        log_process("Waiting for browser lock", process_id)
         async with browser_lock:
+            log_process(f"Browser lock acquired after {time.perf_counter() - lock_started:.2f}s", process_id)
             log_start_context(process_id)
 
-            context = await browser.new_context(
+            context = await trace_step('browser.new_context', browser.new_context(
                 user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
                 viewport={"width": 1280, "height": 720},
                 java_script_enabled=True,
                 bypass_csp=True,
                 ignore_https_errors=True,
-            )
+            ), process_id)
 
-            page = await context.new_page()
+            page = await trace_step('context.new_page', context.new_page(), process_id)
 
             #await page.route("**/*", lambda route, request: (
                 #route.abort()
@@ -181,7 +211,7 @@ async def fetch(request: Request):
             page.on("requestfailed", on_request_failed)
 
             log_process(f"Navigating to login: {url}", process_id)
-            await page.goto(url, wait_until="domcontentloaded", timeout=timeout_page)
+            await trace_step('page.goto', page.goto(url, wait_until="domcontentloaded", timeout=timeout_page), process_id)
 
             SELECTORS = {
                 "email": '#gigya-login-form input[name="username"]',
@@ -191,32 +221,32 @@ async def fetch(request: Request):
             }
 
             log_process("Waiting for login form...", process_id)
-            await page.wait_for_selector(SELECTORS["email"], timeout=timeout_input)
-            await page.wait_for_selector(SELECTORS["password"], timeout=timeout_input)
+            await trace_step('page.wait_for_selector:email', page.wait_for_selector(SELECTORS["email"], timeout=timeout_input), process_id)
+            await trace_step('page.wait_for_selector:password', page.wait_for_selector(SELECTORS["password"], timeout=timeout_input), process_id)
 
             log_process("Filling credentials...", process_id)
-            await page.type(SELECTORS["email"], email, delay=50)
-            await page.type(SELECTORS["password"], password, delay=50)
+            await trace_step('page.type:email', page.type(SELECTORS["email"], email, delay=50), process_id)
+            await trace_step('page.type:password', page.type(SELECTORS["password"], password, delay=50), process_id)
 
             log_process("Submitting login form...", process_id)
-            await page.click(SELECTORS["submit"])
+            await trace_step('page.click:submit', page.click(SELECTORS["submit"]), process_id)
 
             log_process("Waiting for redirects...", process_id)
-            await page.wait_for_load_state("domcontentloaded", timeout=timeout_page)
+            await trace_step('page.wait_for_load_state', page.wait_for_load_state("domcontentloaded", timeout=timeout_page), process_id)
 
             log_process("Waiting for confirm form...", process_id)
-            await page.wait_for_selector(SELECTORS["authorize"], timeout=timeout_input)
+            await trace_step('page.wait_for_selector:authorize', page.wait_for_selector(SELECTORS["authorize"], timeout=timeout_input), process_id)
 
             log_process("Submitting confirm form...", process_id)
-            await page.click(SELECTORS["authorize"])
+            await trace_step('page.click:authorize', page.click(SELECTORS["authorize"]), process_id)
 
             log_process("Waiting for code capture...", process_id)
-            await asyncio.wait_for(
+            await trace_step('asyncio.wait_for', asyncio.wait_for(
                 asyncio.to_thread(lambda: captured_code),
                 timeout=timeout_page / 1000
-            )
+            ), process_id)
 
-            await context.close()
+            await trace_step('context.close', context.close(), process_id)
             log_end_context(process_id)
 
             if captured_code:
@@ -227,13 +257,13 @@ async def fetch(request: Request):
     except Exception as e:
         log_process(f"Error: {e}", process_id, True)
         if context:
-            await context.close()
+            await trace_step('context.close', context.close(), process_id)
             log_end_context(process_id)
 
         if captured_code:
             return http_response(captured_code, process_id, 200)
 
-        return http_response(str(e), process_id)
+        return http_response(f"{type(e).__name__}; see worker stage logs", process_id)
 
 @app.get("/health")
 async def healthcheck():
@@ -275,3 +305,4 @@ async def healthcheck():
     return {
         "status": "ok"
     }
+
