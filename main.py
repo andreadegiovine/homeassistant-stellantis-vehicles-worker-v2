@@ -4,8 +4,15 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from playwright.async_api import async_playwright
 import uuid
+import os
+import re
+from urllib.parse import urlsplit, parse_qsl
 
 app = FastAPI()
+
+# Default timeouts (ms), set at container start, e.g. docker run -e TIMEOUT_PAGE=120000; a request payload still overrides them.
+DEFAULT_TIMEOUT_PAGE = int(os.environ.get("TIMEOUT_PAGE", 50000))
+DEFAULT_TIMEOUT_INPUT = int(os.environ.get("TIMEOUT_INPUT", 50000))
 
 browser_process_id = None
 process_start = None
@@ -19,6 +26,19 @@ ko_count = 0
 playwright = None
 browser = None
 browser_lock = asyncio.Lock()
+
+SENSITIVE = re.compile(r"pass|token|code|secret|assertion|sig|state|nonce", re.I)
+
+def describe_request(req):
+    """'METHOD scheme://host/path' plus query/form params; values of sensitive keys are masked."""
+    u = urlsplit(req.url)
+    params = parse_qsl(u.query, keep_blank_values=True)
+    try:
+        params += parse_qsl(req.post_data or "", keep_blank_values=True)
+    except Exception:
+        pass  # binary or unreadable body
+    shown = "&".join(f"{k}={'***' if SENSITIVE.search(k) else v}" for k, v in params)
+    return f"{req.method} {u.scheme}://{u.netloc}{u.path}" + (f" params: {shown}" if shown else "")
 
 def log_process(message, process_id, force=force_debug):
     if force:
@@ -79,6 +99,9 @@ async def start_browser():
 
 @app.on_event("startup")
 async def startup():
+    for name, value in (("TIMEOUT_PAGE", DEFAULT_TIMEOUT_PAGE), ("TIMEOUT_INPUT", DEFAULT_TIMEOUT_INPUT)):
+        if name in os.environ:
+            log_process(f"Config overridden by environment: {name}={value}", "startup", True)
     async with browser_lock:
         await start_browser()
 
@@ -129,8 +152,8 @@ async def fetch(request: Request):
         url = payload.get("url")
         email = payload.get("email")
         password = payload.get("password")
-        timeout_page = payload.get("timeout_page", 50000)
-        timeout_input = payload.get("timeout_input", 50000)
+        timeout_page = payload.get("timeout_page", DEFAULT_TIMEOUT_PAGE)
+        timeout_input = payload.get("timeout_input", DEFAULT_TIMEOUT_INPUT)
         force_debug = payload.get("debug", False)
 
         if not url or not email or not password:
@@ -179,6 +202,12 @@ async def fetch(request: Request):
                         log_process(f"URL parse error: {e}", process_id)
 
             page.on("requestfailed", on_request_failed)
+
+            def on_request(req):
+                if req.is_navigation_request() and req.frame == page.main_frame:
+                    log_process(describe_request(req), process_id, True)
+
+            page.on("request", on_request)
 
             log_process(f"Navigating to login: {url}", process_id)
             await page.goto(url, wait_until="domcontentloaded", timeout=timeout_page)
