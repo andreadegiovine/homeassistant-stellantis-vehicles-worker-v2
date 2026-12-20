@@ -4,8 +4,25 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from playwright.async_api import async_playwright
 import uuid
+from urllib.parse import urlsplit
 
 app = FastAPI()
+
+# Login hosts used by the integration (client/psa/configs_updater)
+ALLOWED_HOSTS = {
+    "idpcvs.peugeot.com",
+    "idpcvs.citroen.com",
+    "idpcvs.driveds.com",
+    "idpcvs.opel.com",
+    "idpcvs.vauxhall.co.uk",
+}
+
+def is_login_url(url):
+    try:
+        target = urlsplit(url)
+        return target.scheme == "https" and target.hostname in ALLOWED_HOSTS
+    except (AttributeError, TypeError, ValueError):
+        return False
 
 browser_process_id = None
 process_start = None
@@ -136,6 +153,9 @@ async def fetch(request: Request):
         if not url or not email or not password:
             return http_response("Missing required params", process_id)
 
+        if not is_login_url(url):
+            return http_response("URL not allowed", process_id)
+
         async with browser_lock:
             log_start_context(process_id)
 
@@ -144,7 +164,6 @@ async def fetch(request: Request):
                 viewport={"width": 1280, "height": 720},
                 java_script_enabled=True,
                 bypass_csp=True,
-                ignore_https_errors=True,
             )
 
             page = await context.new_page()
