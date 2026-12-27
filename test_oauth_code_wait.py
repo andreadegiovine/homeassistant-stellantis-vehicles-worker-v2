@@ -58,7 +58,7 @@ def load_manual_progress_events():
     return namespace["manual_progress_events"], channels
 
 
-def load_fetch(browser, progress_channel=None):
+def load_fetch(browser, progress_channel=None, post_submit_timeout=80):
     tree = ast.parse(Path(__file__).with_name("main.py").read_text())
     fetch = next(
         node for node in tree.body
@@ -91,6 +91,20 @@ def load_fetch(browser, progress_channel=None):
         return "video", content, error, status, code
 
     restart_calls = []
+    wait_for_timeouts = []
+    logged_messages = []
+
+    async def test_wait_for(awaitable, timeout):
+        wait_for_timeouts.append(timeout)
+        test_timeout = min(timeout, 0.001) if timeout > 1 else timeout
+        return await asyncio.wait_for(awaitable, test_timeout)
+
+    test_asyncio = SimpleNamespace(**vars(asyncio))
+    test_asyncio.wait_for = test_wait_for
+
+    def log_process(message, *args):
+        logged_messages.append(message)
+        logging["log_process"](message, *args)
 
     async def restart_browser(process_id, after_browser_close=None):
         restart_calls.append(process_id)
@@ -98,7 +112,7 @@ def load_fetch(browser, progress_channel=None):
             await after_browser_close()
 
     namespace = {
-        "asyncio": asyncio,
+        "asyncio": test_asyncio,
         "time": time,
         "uuid": uuid,
         "tempfile": tempfile,
@@ -116,9 +130,10 @@ def load_fetch(browser, progress_channel=None):
         "FILL_RETRY_COUNT": 3,
         "DEFAULT_TIMEOUT_PAGE": 50000,
         "DEFAULT_TIMEOUT_INPUT": 90000,
+        "DEFAULT_TIMEOUT_POST_SUBMIT": post_submit_timeout,
         "trace_step": trace_step,
         "restart_browser": restart_browser,
-        "log_process": logging["log_process"],
+        "log_process": log_process,
         "log_start_process": logging["log_start_process"],
         "log_start_context": lambda *args: None,
         "log_end_context": lambda *args: None,
@@ -132,6 +147,8 @@ def load_fetch(browser, progress_channel=None):
     exec(compile(ast.Module(body=[fetch], type_ignores=[]), "worker_route", "exec"), namespace)
     fetch = namespace["fetch"]
     fetch.restart_calls = restart_calls
+    fetch.wait_for_timeouts = wait_for_timeouts
+    fetch.logged_messages = logged_messages
     return fetch
 
 def load_healthcheck(browser_lock, browser=None, playwright=None, start_browser=None):
@@ -520,6 +537,26 @@ class OAuthCodeWaitTests(unittest.IsolatedAsyncioTestCase):
         result = await self.run_case("missing")
         self.assertEqual(result[0], 400)
         self.assertIn("TimeoutError", result[1])
+
+    async def test_oauth_code_wait_uses_extended_post_submit_timeout(self):
+        browser = Browser("missing")
+        fetch = load_fetch(browser, post_submit_timeout=180000)
+        result = await fetch(Request(timeout_input=80))
+
+        self.assertEqual(result[0], 400)
+        self.assertTrue(any(timeout > 170 for timeout in fetch.wait_for_timeouts))
+        self.assertTrue(
+            any("post_submit_ms=180000" in message for message in fetch.logged_messages)
+        )
+
+    async def test_extended_post_submit_timeout_includes_consent_submit(self):
+        browser = Browser("consent-no-code")
+        fetch = load_fetch(browser, post_submit_timeout=180000)
+        result = await fetch(Request(timeout_input=80))
+
+        self.assertEqual(result[0], 400)
+        self.assertEqual(browser.consent_waits, 1)
+        self.assertTrue(any(timeout > 170 for timeout in fetch.wait_for_timeouts))
 
     async def test_hung_failure_cleanup_restarts_browser_instead_of_waiting_forever(self):
         browser = Browser("hang-close")
