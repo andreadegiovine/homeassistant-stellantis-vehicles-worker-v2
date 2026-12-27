@@ -85,6 +85,11 @@ def load_fetch(browser, progress_channel=None):
         logging["log_end_process"](process_id)
         return "video", content, error
 
+    restart_calls = []
+
+    async def restart_browser(process_id):
+        restart_calls.append(process_id)
+
     namespace = {
         "asyncio": asyncio,
         "time": time,
@@ -98,9 +103,11 @@ def load_fetch(browser, progress_channel=None):
         "browser_lock": asyncio.Lock(),
         "manual_progress_channels": progress_channels,
         "manual_progress_processes": progress_processes,
+        "FAILED_CONTEXT_CLOSE_TIMEOUT": 0.01,
         "DEFAULT_TIMEOUT_PAGE": 50000,
         "DEFAULT_TIMEOUT_INPUT": 90000,
         "trace_step": trace_step,
+        "restart_browser": restart_browser,
         "log_process": logging["log_process"],
         "log_start_process": logging["log_start_process"],
         "log_start_context": lambda *args: None,
@@ -113,7 +120,9 @@ def load_fetch(browser, progress_channel=None):
         "is_login_url": lambda url: url.startswith("https://idpcvs.peugeot.com/"),
     }
     exec(compile(ast.Module(body=[fetch], type_ignores=[]), "worker_route", "exec"), namespace)
-    return namespace["fetch"]
+    fetch = namespace["fetch"]
+    fetch.restart_calls = restart_calls
+    return fetch
 
 def load_healthcheck(browser_lock, browser=None, playwright=None, start_browser=None):
     tree = ast.parse(Path(__file__).with_name("main.py").read_text())
@@ -232,10 +241,13 @@ class Request:
 
 
 class Video:
-    def __init__(self, path):
+    def __init__(self, path, hang=False):
         self.file_path = path
+        self.hang = hang
 
     async def path(self):
+        if self.hang:
+            await asyncio.Event().wait()
         return str(self.file_path)
 
 
@@ -253,6 +265,7 @@ class Browser:
         self.video = None
         self.video_path = None
         self.login_selector_timeouts = []
+        self.input_events = []
         self.frames = [self]
         self.diagnostic_calls = 0
         self.diagnostic_fields = [{
@@ -270,7 +283,7 @@ class Browser:
         if "record_video_dir" in kwargs:
             self.video_path = Path(kwargs["record_video_dir"]) / "test.webm"
             self.video_path.write_bytes(b"synthetic-video")
-            self.video = Video(self.video_path)
+            self.video = Video(self.video_path, hang=self.mode == "hang-video-finalize")
         return self
 
     async def new_page(self):
@@ -285,6 +298,10 @@ class Browser:
     async def wait_for_selector(self, *args, **kwargs):
         if "gigya-login-form" in args[0]:
             self.login_selector_timeouts.append(kwargs.get("timeout"))
+            field = "email" if "username" in args[0] else "password"
+            self.input_events.append(("wait", field))
+            if self.mode == "slow-password" and field == "password":
+                await asyncio.sleep(0.02)
         if self.mode == "login-selector-timeout" and "username" in args[0]:
             raise TimeoutError("synthetic email selector timeout")
         if "cvs_from" in args[0]:
@@ -321,7 +338,7 @@ class Browser:
             if self.mode == "code-before-consent" and "gigya-login-form" in selector:
                 await self.deliver()
             return None
-        if self.mode in {"early", "late-consent"}:
+        if self.mode in {"early", "late-consent", "slow-password"}:
             await self.deliver()
         elif self.mode == "delayed":
             async def later():
@@ -332,7 +349,9 @@ class Browser:
         return None
 
     async def close(self):
-        if self.mode in {"early", "delayed", "late-consent", "code-before-consent"}:
+        if self.mode == "hang-close":
+            await asyncio.Event().wait()
+        if self.mode in {"early", "delayed", "late-consent", "slow-password", "code-before-consent"}:
             assert self.delivered
         self.closed = True
 
@@ -366,6 +385,9 @@ class Locator:
 
     async def fill(self, value, timeout):
         self.browser.fill_timeouts.append(timeout)
+        self.browser.input_events.append(
+            ("fill", "email" if "username" in self.selector else "password")
+        )
         if self.browser.mode == "fill-timeout" and "username" in self.selector:
             raise TimeoutError("synthetic action timeout")
 
@@ -387,6 +409,15 @@ class OAuthCodeWaitTests(unittest.IsolatedAsyncioTestCase):
         result = await load_fetch(browser)(Request())
         self.assertEqual(result, (200, "synthetic-code"))
         self.assertEqual(browser.login_selector_timeouts, [90000, 90000])
+
+    async def test_email_is_filled_before_waiting_for_password_field(self):
+        browser = Browser("slow-password")
+        result = await load_fetch(browser)(Request())
+        self.assertEqual(result, (200, "synthetic-code"))
+        self.assertLess(
+            browser.input_events.index(("fill", "email")),
+            browser.input_events.index(("wait", "password")),
+        )
 
     async def test_manual_progress_streams_logs_and_completion(self):
         queue = asyncio.Queue()
@@ -446,6 +477,20 @@ class OAuthCodeWaitTests(unittest.IsolatedAsyncioTestCase):
         result = await self.run_case("missing")
         self.assertEqual(result[0], 400)
         self.assertIn("TimeoutError", result[1])
+
+    async def test_hung_failure_cleanup_restarts_browser_instead_of_waiting_forever(self):
+        browser = Browser("hang-close")
+        fetch = load_fetch(browser)
+        result = await fetch(Request())
+        self.assertEqual(result[0], 400)
+        self.assertEqual(len(fetch.restart_calls), 1)
+
+    async def test_hung_failure_video_finalization_returns_worker_error(self):
+        browser = Browser("hang-video-finalize")
+        result = await load_fetch(browser)(Request(record_video=True, allow_video=True))
+        self.assertEqual(result[0], 400)
+        self.assertIn("TimeoutError", result[1])
+        self.assertTrue(browser.closed)
 
     async def test_opt_in_manual_failure_returns_and_cleans_up_video(self):
         browser = Browser("missing")
