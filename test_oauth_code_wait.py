@@ -99,8 +99,15 @@ def load_fetch(browser, progress_channel=None, post_submit_timeout=80):
         test_timeout = min(timeout, 0.001) if timeout > 1 else timeout
         return await asyncio.wait_for(awaitable, test_timeout)
 
+    async def test_wait(tasks, timeout=None, return_when=asyncio.ALL_COMPLETED):
+        if timeout is not None:
+            wait_for_timeouts.append(timeout * 1000)
+            timeout = min(timeout, 0.05) if timeout > 0.05 else timeout
+        return await asyncio.wait(tasks, timeout=timeout, return_when=return_when)
+
     test_asyncio = SimpleNamespace(**vars(asyncio))
     test_asyncio.wait_for = test_wait_for
+    test_asyncio.wait = test_wait
 
     def log_process(message, *args):
         logged_messages.append(message)
@@ -301,6 +308,7 @@ class Browser:
         self.input_events = []
         self.frames = [self]
         self.diagnostic_calls = 0
+        self.consent_selectors = []
         self.diagnostic_fields = [{
             "id": "login-email",
             "name": "email",
@@ -339,9 +347,10 @@ class Browser:
                 await asyncio.sleep(0.02)
         if self.mode == "login-selector-timeout" and "username" in args[0]:
             raise TimeoutError("synthetic email selector timeout")
-        if "cvs_from" in args[0]:
+        if "consentbutton" in args[0] or "cvs_from" in args[0]:
+            self.consent_selectors.append(args[0])
             self.consent_waits += 1
-            if self.mode == "late-consent":
+            if self.mode in {"late-consent", "late-consent-button"}:
                 await asyncio.sleep(0.02)
             elif self.mode in {"code-before-consent", "missing"}:
                 try:
@@ -376,7 +385,13 @@ class Browser:
             if self.mode == "code-before-consent" and "gigya-login-form" in selector:
                 await self.deliver()
             return None
-        if self.mode in {"early", "late-consent", "slow-password", "fill-retry"}:
+        if self.mode in {
+            "early",
+            "late-consent",
+            "late-consent-button",
+            "slow-password",
+            "fill-retry",
+        }:
             await self.deliver()
         elif self.mode == "delayed":
             async def later():
@@ -524,6 +539,20 @@ class OAuthCodeWaitTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_delayed_consent_form_is_waited_for(self):
         self.assertEqual(await self.run_case("late-consent"), (200, "synthetic-code"))
+
+    async def test_late_vauxhall_consent_button_is_waited_for_and_submitted(self):
+        browser = Browser("late-consent-button")
+        fetch = load_fetch(browser, post_submit_timeout=180)
+        result = await fetch(Request(timeout_input=80))
+
+        self.assertEqual(result, (200, "synthetic-code"))
+        self.assertEqual(browser.consent_waits, 1)
+        self.assertTrue(
+            any("#consentbutton" in selector for selector in browser.consent_selectors)
+        )
+        self.assertTrue(
+            any("Consent form submitted" in message for message in fetch.logged_messages)
+        )
 
     async def test_code_callback_skips_optional_consent_wait(self):
         browser = Browser("code-before-consent")

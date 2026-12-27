@@ -516,7 +516,7 @@ async def fetch(request: Request):
                 "email": '#gigya-login-form input[name="username"]',
                 "password": '#gigya-login-form input[name="password"]',
                 "submit": '#gigya-login-form input[type="submit"]',
-                "authorize": '#cvs_from input[type="submit"]',
+                "authorize": '#cvs_from input[type="submit"], #consentbutton',
             }
 
             async def diagnose_login_fields():
@@ -719,7 +719,7 @@ async def fetch(request: Request):
                     0,
                     int((post_submit_deadline - time.perf_counter()) * 1000),
                 )
-                consent_timeout = min(timeout_input, 30000, remaining_auth_ms)
+                consent_timeout = remaining_auth_ms
                 step = "wait for consent form or OAuth code"
                 log_process("Waiting for confirm form...", process_id, debug)
                 consent_result = await trace_step(
@@ -734,6 +734,11 @@ async def fetch(request: Request):
                         step,
                         page.click(SELECTORS["authorize"], timeout=action_timeout),
                         process_id,
+                    )
+                    log_process(
+                        "Consent form submitted; waiting for OAuth callback",
+                        process_id,
+                        True,
                     )
                 elif consent_result == "code":
                     log_process(
