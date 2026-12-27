@@ -81,10 +81,14 @@ def load_fetch(browser, progress_channel=None):
         logging["log_end_process"](process_id)
         return status, message
 
-    def video_http_response(content, error, process_id):
-        logging["log_process"]("HTTP response status=400 with failure recording", process_id, True)
+    def video_http_response(content, error, process_id, status=400, code=None):
+        logging["log_process"](
+            f"HTTP response status={status} with authentication recording",
+            process_id,
+            True,
+        )
         logging["log_end_process"](process_id)
-        return "video", content, error
+        return "video", content, error, status, code
 
     restart_calls = []
 
@@ -189,6 +193,7 @@ def load_video_http_response():
     )
     namespace = {
         "Response": TestResponse,
+        "ok_count": 0,
         "ko_count": 0,
         "quote": lambda value, safe="": value,
         "log_process": lambda *args: None,
@@ -512,7 +517,15 @@ class OAuthCodeWaitTests(unittest.IsolatedAsyncioTestCase):
     async def test_opt_in_manual_failure_returns_and_cleans_up_video(self):
         browser = Browser("missing")
         result = await load_fetch(browser)(Request(record_video=True, allow_video=True))
-        self.assertEqual(result, ("video", b"synthetic-video", "TimeoutError"))
+        self.assertEqual(result, ("video", b"synthetic-video", "TimeoutError", 400, None))
+        self.assertTrue(browser.closed)
+        self.assertFalse(browser.video_path.exists())
+
+    async def test_opt_in_success_returns_oauth_code_and_recording(self):
+        browser = Browser("early")
+        result = await load_fetch(browser)(Request(record_video=True, allow_video=True))
+
+        self.assertEqual(result, ("video", b"synthetic-video", None, 200, "synthetic-code"))
         self.assertTrue(browser.closed)
         self.assertFalse(browser.video_path.exists())
 
@@ -527,8 +540,20 @@ class OAuthCodeWaitTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.media_type, "video/webm")
         self.assertEqual(response.body, b"synthetic-video")
-        self.assertEqual(response.headers["content-disposition"], 'attachment; filename="stellantis-auth-failure.webm"')
+        self.assertEqual(response.headers["content-disposition"], 'attachment; filename="stellantis-auth-recording.webm"')
         self.assertEqual(response.headers["x-worker-error"], "TimeoutError")
+
+    async def test_success_recording_response_includes_oauth_code_header(self):
+        response = load_video_http_response()(
+            b"synthetic-video",
+            None,
+            "test",
+            status=200,
+            code="synthetic-code",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["x-worker-code"], "synthetic-code")
+        self.assertNotIn("x-worker-error", response.headers)
 
     async def test_stalled_input_action_has_a_bounded_timeout(self):
         browser = Browser("fill-timeout")
