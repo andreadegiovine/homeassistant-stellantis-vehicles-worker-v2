@@ -2,11 +2,12 @@ import time
 import asyncio
 import os
 import re
+import tempfile
 from pathlib import Path
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from playwright.async_api import async_playwright
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 import uuid
 
 app = FastAPI()
@@ -186,6 +187,26 @@ async def start_browser():
     )
     log_start_browser()
 
+def video_http_response(content, error, process_id):
+    global ko_count
+
+    ko_count += 1
+    log_process(f"Response: {error}", process_id, True)
+    log_process("HTTP response status=400 with failure recording", process_id, True)
+    log_end_process(process_id)
+    return Response(
+        content=content,
+        status_code=400,
+        media_type="video/webm",
+        headers={
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Methods": "POST",
+            "Access-Control-Allow-Headers": "Content-Type",
+            "Content-Disposition": 'attachment; filename="stellantis-auth-failure.webm"',
+            "X-Worker-Error": quote(error[:500], safe=""),
+        },
+    )
+
 @app.on_event("startup")
 async def startup():
     for name, value in (
@@ -235,12 +256,16 @@ async def fetch(request: Request):
     process_id = uuid.uuid4().hex[:8]
 
     log_start_process(process_id)
-    log_process("HTTP request received method=POST path=/", process_id, True)
+    request_path = getattr(getattr(request, "url", None), "path", "/")
+    log_process(f"HTTP request received method=POST path={request_path}", process_id, True)
     context = None
+    page = None
     captured_code = None
     code_captured = asyncio.Event()
     step = "parse request"
     debug = False
+    record_video = False
+    video_temp_dir = None
 
     try:
         payload = await trace_step(step, request.json(), process_id)
@@ -250,6 +275,11 @@ async def fetch(request: Request):
         timeout_page = payload.get("timeout_page", DEFAULT_TIMEOUT_PAGE)
         timeout_input = payload.get("timeout_input", DEFAULT_TIMEOUT_INPUT)
         debug = bool(payload.get("debug", False))
+        record_video = bool(payload.get("record_video")) and getattr(
+            getattr(request, "state", None),
+            "allow_video",
+            False,
+        )
         log_process(
             f"Auth timeouts page_ms={timeout_page} input_ms={timeout_input}",
             process_id,
@@ -274,12 +304,19 @@ async def fetch(request: Request):
             )
             log_start_context(process_id, debug)
 
-            context = await trace_step(step, browser.new_context(
-                user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-                viewport={"width": 1280, "height": 720},
-                java_script_enabled=True,
-                bypass_csp=True,
-            ), process_id)
+            context_options = {
+                "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                "viewport": {"width": 1280, "height": 720},
+                "java_script_enabled": True,
+                "bypass_csp": True,
+            }
+            if record_video:
+                video_temp_dir = tempfile.TemporaryDirectory(prefix="stellantis-auth-video-")
+                context_options["record_video_dir"] = video_temp_dir.name
+                context_options["record_video_size"] = {"width": 1280, "height": 720}
+                log_process("Failure video recording enabled for manual test", process_id, True)
+
+            context = await trace_step(step, browser.new_context(**context_options), process_id)
 
             step = "create page"
             page = await trace_step(step, context.new_page(), process_id)
@@ -437,6 +474,9 @@ async def fetch(request: Request):
                 page.click(SELECTORS["submit"], timeout=action_timeout),
                 process_id,
             )
+            post_submit_deadline = time.perf_counter() + (
+                timeout_page + min(timeout_page, 8000)
+            ) / 1000
 
             step = "wait for login redirect"
             log_process("Waiting for redirects...", process_id, debug)
@@ -446,40 +486,87 @@ async def fetch(request: Request):
                 process_id,
             )
 
-            # The consent screen is optional: if the account already granted
-            # consent (e.g. on a repeat login), Stellantis redirects straight
-            # through and this selector never appears. Wait briefly, and if
-            # it doesn't show up, fall through to waiting for the code
-            # capture instead of hanging for the full timeout_input.
+            async def wait_for_consent_or_code(timeout_ms):
+                if code_captured.is_set():
+                    return "code"
+                consent_wait = asyncio.create_task(
+                    page.wait_for_selector(SELECTORS["authorize"], timeout=0)
+                )
+                code_wait = asyncio.create_task(code_captured.wait())
+                tasks = (consent_wait, code_wait)
+                try:
+                    done, _ = await asyncio.wait(
+                        tasks,
+                        timeout=timeout_ms / 1000,
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                    if code_wait in done and code_wait.result():
+                        return "code"
+                    if consent_wait in done:
+                        await consent_wait
+                        return "consent"
+                    return "timeout"
+                finally:
+                    for task in tasks:
+                        if not task.done():
+                            task.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
+
             try:
-                step = "wait for consent form"
+                remaining_auth_ms = max(
+                    0,
+                    int((post_submit_deadline - time.perf_counter()) * 1000),
+                )
+                consent_timeout = min(timeout_input, 30000, remaining_auth_ms)
+                step = "wait for consent form or OAuth code"
                 log_process("Waiting for confirm form...", process_id, debug)
-                await trace_step(
+                consent_result = await trace_step(
                     step,
-                    page.wait_for_selector(SELECTORS["authorize"], timeout=8000),
+                    wait_for_consent_or_code(consent_timeout),
                     process_id,
                 )
-                step = "submit consent form"
-                log_process("Submitting confirm form...", process_id, debug)
-                await trace_step(
-                    step,
-                    page.click(SELECTORS["authorize"], timeout=action_timeout),
-                    process_id,
-                )
+                if consent_result == "consent":
+                    step = "submit consent form"
+                    log_process("Submitting confirm form...", process_id, debug)
+                    await trace_step(
+                        step,
+                        page.click(SELECTORS["authorize"], timeout=action_timeout),
+                        process_id,
+                    )
+                    post_submit_deadline = min(
+                        post_submit_deadline,
+                        time.perf_counter() + timeout_page / 1000,
+                    )
+                elif consent_result == "code":
+                    log_process(
+                        "OAuth code captured before consent form appeared",
+                        process_id,
+                        True,
+                    )
+                else:
+                    log_process(
+                        f"Consent selector not found within {consent_timeout}ms "
+                        f"current_url={safe_url(page.url)}; continuing to code capture",
+                        process_id,
+                        True,
+                    )
             except Exception as e:
                 log_process(
-                    f"Consent form unavailable type={type(e).__name__}; continuing to code capture",
+                    f"Consent form unavailable type={type(e).__name__} "
+                    f"current_url={safe_url(page.url)}; continuing to code capture",
                     process_id,
-                    debug,
+                    True,
                 )
 
             step = "wait for OAuth code"
             log_process("Waiting for code capture...", process_id, debug)
-            await trace_step(
-                step,
-                asyncio.wait_for(code_captured.wait(), timeout=timeout_page / 1000),
-                process_id,
-            )
+            if not code_captured.is_set():
+                remaining_code_timeout = max(0, post_submit_deadline - time.perf_counter())
+                await trace_step(
+                    step,
+                    asyncio.wait_for(code_captured.wait(), timeout=remaining_code_timeout),
+                    process_id,
+                )
 
             await trace_step("close browser context", context.close(), process_id)
             log_end_context(process_id, debug)
@@ -504,7 +591,31 @@ async def fetch(request: Request):
         if captured_code:
             return http_response(captured_code, process_id, 200)
 
+        if record_video and page is not None and page.video is not None:
+            try:
+                video_path = await page.video.path()
+                video_content = Path(video_path).read_bytes()
+                if not video_content:
+                    raise ValueError("recorded video is empty")
+            except Exception as video_error:
+                log_process(
+                    f"Failure video unavailable type={type(video_error).__name__}: "
+                    f"{safe_error_message(video_error)}",
+                    process_id,
+                    True,
+                )
+            else:
+                return video_http_response(video_content, detail or type(e).__name__, process_id)
+
         return http_response(detail or type(e).__name__, process_id)
+    finally:
+        if video_temp_dir is not None:
+            video_temp_dir.cleanup()
+
+@app.post("/manual/test")
+async def manual_auth_test(request: Request):
+    request.state.allow_video = True
+    return await fetch(request)
 
 @app.get("/")
 @app.get("/health")
