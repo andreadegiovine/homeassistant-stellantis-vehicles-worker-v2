@@ -505,23 +505,34 @@ async def fetch(request: Request):
                     await diagnose_login_fields()
                     raise
 
+            async def fill_login_field(stage, selector, value):
+                try:
+                    await trace_step(
+                        stage,
+                        page.locator(selector).fill(value, timeout=action_timeout),
+                        process_id,
+                    )
+                except Exception:
+                    await diagnose_login_fields()
+                    raise
+
             step = "wait for login form"
             log_process("Waiting for login form...", process_id, debug)
             await wait_for_login_field("wait for email field", SELECTORS["email"])
 
             step = "fill credentials"
             log_process("Filling credentials...", process_id, debug)
-            await trace_step(
+            await fill_login_field(
                 "fill email field",
-                page.locator(SELECTORS["email"]).fill(email, timeout=action_timeout),
-                process_id,
+                SELECTORS["email"],
+                email,
             )
 
             await wait_for_login_field("wait for password field", SELECTORS["password"])
-            await trace_step(
+            await fill_login_field(
                 "fill password field",
-                page.locator(SELECTORS["password"]).fill(password, timeout=action_timeout),
-                process_id,
+                SELECTORS["password"],
+                password,
             )
 
             step = "submit login form"

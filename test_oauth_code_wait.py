@@ -519,6 +519,7 @@ class OAuthCodeWaitTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result[0], 400)
         self.assertIn("synthetic action timeout", result[1])
         self.assertEqual(browser.fill_timeouts, [10000])
+        self.assertEqual(browser.diagnostic_calls, 1)
         self.assertTrue(browser.closed)
 
     async def test_login_selector_timeout_collects_value_free_input_diagnostics(self):
