@@ -52,28 +52,60 @@ def load_fetch(browser):
     exec(compile(ast.Module(body=[fetch], type_ignores=[]), "worker_route", "exec"), namespace)
     return namespace["fetch"]
 
-def load_healthcheck(browser_lock):
+def load_healthcheck(browser_lock, browser=None, playwright=None, start_browser=None):
     tree = ast.parse(Path(__file__).with_name("main.py").read_text())
     healthcheck = next(
         node for node in tree.body
         if isinstance(node, ast.AsyncFunctionDef) and node.name == "healthcheck"
     )
     healthcheck.decorator_list = []
+
+    async def no_op_start_browser():
+        return None
+
     namespace = {
         "asyncio": asyncio,
         "uuid": uuid,
         "browser_lock": browser_lock,
-        "browser": None,
-        "playwright": None,
+        "browser": browser,
+        "playwright": playwright,
+        "start_browser": start_browser or no_op_start_browser,
         "log_start_process": lambda *args: None,
         "log_process": lambda *args: None,
         "log_end_process": lambda *args: None,
+        "safe_error_message": lambda error: str(error),
     }
     exec(
         compile(ast.Module(body=[healthcheck], type_ignores=[]), "healthcheck", "exec"),
         namespace,
     )
     return namespace["healthcheck"]
+
+
+class HealthBrowser:
+    def __init__(self, connected):
+        self.connected = connected
+        self.context_creations = 0
+        self.closed = False
+
+    def is_connected(self):
+        return self.connected
+
+    async def new_context(self):
+        self.context_creations += 1
+        return None
+
+    async def close(self):
+        self.closed = True
+
+
+class HealthPlaywright:
+    def __init__(self):
+        self.stopped = False
+
+    async def stop(self):
+        self.stopped = True
+
 
 def load_video_http_response():
     tree = ast.parse(Path(__file__).with_name("main.py").read_text())
@@ -309,6 +341,31 @@ class OAuthCodeWaitTests(unittest.IsolatedAsyncioTestCase):
         finally:
             browser_lock.release()
         self.assertEqual(result, {"status": "ok"})
+
+    async def test_healthcheck_uses_connection_status_without_creating_context(self):
+        browser = HealthBrowser(connected=True)
+        result = await load_healthcheck(asyncio.Lock(), browser=browser)()
+        self.assertEqual(result, {"status": "ok"})
+        self.assertEqual(browser.context_creations, 0)
+
+    async def test_healthcheck_restarts_disconnected_browser(self):
+        browser = HealthBrowser(connected=False)
+        playwright = HealthPlaywright()
+        starts = []
+
+        async def start_browser():
+            starts.append(True)
+
+        result = await load_healthcheck(
+            asyncio.Lock(),
+            browser=browser,
+            playwright=playwright,
+            start_browser=start_browser,
+        )()
+        self.assertEqual(result, {"status": "ok"})
+        self.assertTrue(browser.closed)
+        self.assertTrue(playwright.stopped)
+        self.assertEqual(starts, [True])
 
 
 if __name__ == "__main__":
