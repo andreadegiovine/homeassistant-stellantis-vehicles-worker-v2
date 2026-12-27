@@ -242,24 +242,36 @@ async def restart_browser(process_id):
     await asyncio.wait_for(start_browser(), timeout=BROWSER_START_TIMEOUT)
     log_process("Browser restart completed", process_id, True)
 
-def video_http_response(content, error, process_id):
-    global ko_count
+def video_http_response(content, error, process_id, status=400, code=None):
+    global ok_count, ko_count
 
-    ko_count += 1
-    log_process(f"Response: {error}", process_id, True)
-    log_process("HTTP response status=400 with failure recording", process_id, True)
+    if status == 200:
+        ok_count += 1
+        log_process("OAuth code captured (value redacted)", process_id, True)
+    else:
+        ko_count += 1
+        log_process(f"Response: {error}", process_id, True)
+    log_process(
+        f"HTTP response status={status} with authentication recording",
+        process_id,
+        True,
+    )
     log_end_process(process_id)
+    headers = {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "POST",
+        "Access-Control-Allow-Headers": "Content-Type",
+        "Content-Disposition": 'attachment; filename="stellantis-auth-recording.webm"',
+    }
+    if code:
+        headers["X-Worker-Code"] = quote(code, safe="")
+    if error:
+        headers["X-Worker-Error"] = quote(error[:500], safe="")
     return Response(
         content=content,
-        status_code=400,
+        status_code=status,
         media_type="video/webm",
-        headers={
-            "Access-Control-Allow-Origin": "*",
-            "Access-Control-Allow-Methods": "POST",
-            "Access-Control-Allow-Headers": "Content-Type",
-            "Content-Disposition": 'attachment; filename="stellantis-auth-failure.webm"',
-            "X-Worker-Error": quote(error[:500], safe=""),
-        },
+        headers=headers,
     )
 
 @app.on_event("startup")
@@ -327,6 +339,39 @@ async def fetch(request: Request):
     record_video = False
     video_temp_dir = None
 
+    async def finalize_recording():
+        if page is None or page.video is None:
+            return None
+        try:
+            video_path = await trace_step(
+                "finalize authentication recording",
+                asyncio.wait_for(
+                    page.video.path(),
+                    timeout=FAILED_CONTEXT_CLOSE_TIMEOUT,
+                ),
+                process_id,
+            )
+            video_read_started = time.perf_counter()
+            video_content = Path(video_path).read_bytes()
+            if not video_content:
+                raise ValueError("recorded video is empty")
+            log_process(
+                f"Authentication recording read elapsed="
+                f"{time.perf_counter() - video_read_started:.2f}s "
+                f"bytes={len(video_content)}",
+                process_id,
+                True,
+            )
+            return video_content
+        except Exception as video_error:
+            log_process(
+                f"Authentication recording unavailable type={type(video_error).__name__}: "
+                f"{safe_error_message(video_error)}",
+                process_id,
+                True,
+            )
+            return None
+
     try:
         payload = await trace_step(step, request.json(), process_id)
         url = payload.get("url")
@@ -374,7 +419,7 @@ async def fetch(request: Request):
                 video_temp_dir = tempfile.TemporaryDirectory(prefix="stellantis-auth-video-")
                 context_options["record_video_dir"] = video_temp_dir.name
                 context_options["record_video_size"] = {"width": 1280, "height": 720}
-                log_process("Failure video recording enabled for manual test", process_id, True)
+                log_process("Authentication video recording enabled for manual test", process_id, True)
 
             context = await trace_step(step, browser.new_context(**context_options), process_id)
 
@@ -637,8 +682,26 @@ async def fetch(request: Request):
                     process_id,
                 )
 
-            await trace_step("close browser context", context.close(), process_id)
+            await trace_step(
+                "close browser context",
+                asyncio.wait_for(
+                    context.close(),
+                    timeout=FAILED_CONTEXT_CLOSE_TIMEOUT,
+                ),
+                process_id,
+            )
             log_end_context(process_id, debug)
+
+            if record_video:
+                video_content = await finalize_recording()
+                if video_content:
+                    return video_http_response(
+                        video_content,
+                        None if captured_code else "Code not found",
+                        process_id,
+                        status=200 if captured_code else 400,
+                        code=captured_code,
+                    )
 
             if captured_code:
                 return http_response(captured_code, process_id, 200)
@@ -690,38 +753,19 @@ async def fetch(request: Request):
                 )
             log_end_context(process_id, debug)
 
+        if record_video and page is not None:
+            video_content = await finalize_recording()
+            if video_content:
+                return video_http_response(
+                    video_content,
+                    None if captured_code else detail or type(e).__name__,
+                    process_id,
+                    status=200 if captured_code else 400,
+                    code=captured_code,
+                )
+
         if captured_code:
             return http_response(captured_code, process_id, 200)
-
-        if record_video and page is not None and page.video is not None:
-            try:
-                video_path = await trace_step(
-                    "finalize failure recording",
-                    asyncio.wait_for(
-                        page.video.path(),
-                        timeout=FAILED_CONTEXT_CLOSE_TIMEOUT,
-                    ),
-                    process_id,
-                )
-                video_read_started = time.perf_counter()
-                video_content = Path(video_path).read_bytes()
-                if not video_content:
-                    raise ValueError("recorded video is empty")
-                log_process(
-                    f"Failure recording read elapsed={time.perf_counter() - video_read_started:.2f}s "
-                    f"bytes={len(video_content)}",
-                    process_id,
-                    True,
-                )
-            except Exception as video_error:
-                log_process(
-                    f"Failure video unavailable type={type(video_error).__name__}: "
-                    f"{safe_error_message(video_error)}",
-                    process_id,
-                    True,
-                )
-            else:
-                return video_http_response(video_content, detail or type(e).__name__, process_id)
 
         return http_response(detail or type(e).__name__, process_id)
     finally:

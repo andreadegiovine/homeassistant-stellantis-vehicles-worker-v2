@@ -23,7 +23,7 @@
     Credentials are sent to this worker over HTTPS and are not saved by this page.
     Use only on a trusted device. Select the same brand and country/region as your
     Home Assistant integration; the authorize URL is built from its public configuration.
-    Failure recordings may show account details. They are temporary and returned only
+    Authentication recordings may show account details. They are temporary and returned only
     to this browser; redact them before sharing.
   </p>
 
@@ -52,16 +52,21 @@
 
     <label class="record-video">
       <input id="record-video" name="record_video" type="checkbox">
-      Record a video if authentication fails
+      Record a video of this authentication attempt
+    </label>
+
+    <label class="record-video">
+      <input id="show-logs" name="show_logs" type="checkbox">
+      Show live worker logs
     </label>
 
     <button id="submit" type="submit" disabled>Get OAuth code</button>
   </form>
 
   <p id="status" role="status" aria-live="polite"></p>
+  <p id="elapsed" hidden>Elapsed: 0.0s</p>
   <section id="progress-section" hidden>
-    <h2>Request progress</h2>
-    <p id="elapsed">Elapsed: 0.0s</p>
+    <h2>Request logs</h2>
     <pre id="progress-log" aria-live="polite"></pre>
   </section>
   <section id="result" hidden>
@@ -156,10 +161,12 @@
       status.textContent = "Request in progress...";
       result.hidden = true;
       responseSection.hidden = true;
-      progressSection.hidden = false;
       code.textContent = "";
       responseOutput.textContent = "";
       progressOutput.textContent = "";
+      const showLogs = form.elements.show_logs.checked;
+      progressSection.hidden = !showLogs;
+      elapsedOutput.hidden = false;
       if (failureVideoUrl) {
         URL.revokeObjectURL(failureVideoUrl);
         failureVideoUrl = "";
@@ -180,41 +187,47 @@
         updateElapsed();
       };
       const appendProgress = (message) => {
+        if (!showLogs) return;
         progressOutput.textContent += `${message}\n`;
         progressOutput.scrollTop = progressOutput.scrollHeight;
       };
-      const progressId = crypto.randomUUID();
-      const progressStream = new EventSource(`/manual/events/${progressId}`);
+      const progressId = showLogs ? crypto.randomUUID() : null;
+      let progressStream = null;
       let resolveStreamOpen;
       const streamOpen = new Promise((resolve) => {
         resolveStreamOpen = resolve;
       });
-      progressStream.onopen = () => {
-        appendProgress("Connected to live worker log.");
-        resolveStreamOpen();
-      };
-      progressStream.onmessage = (event) => {
-        try {
-          const entry = JSON.parse(event.data);
-          if (entry.type === "log") {
-            appendProgress(entry.message);
-          } else if (entry.type === "done") {
-            streamCompleted = true;
-            appendProgress("Worker process finished.");
-            if (!responseReceived) stopElapsedTimer();
-            if (responseReceived) progressStream.close();
+      if (showLogs) {
+        progressStream = new EventSource(`/manual/events/${progressId}`);
+        progressStream.onopen = () => {
+          appendProgress("Connected to live worker log.");
+          resolveStreamOpen();
+        };
+        progressStream.onmessage = (event) => {
+          try {
+            const entry = JSON.parse(event.data);
+            if (entry.type === "log") {
+              appendProgress(entry.message);
+            } else if (entry.type === "done") {
+              streamCompleted = true;
+              appendProgress("Worker process finished.");
+              if (!responseReceived) stopElapsedTimer();
+              if (responseReceived) progressStream.close();
+            }
+          } catch {
+            appendProgress("Could not parse a worker log event.");
           }
-        } catch {
-          appendProgress("Could not parse a worker log event.");
-        }
-      };
-      progressStream.onerror = () => {
-        streamFailed = true;
-        progressStream.close();
+        };
+        progressStream.onerror = () => {
+          streamFailed = true;
+          progressStream.close();
+          resolveStreamOpen();
+          if (requestFailed) stopElapsedTimer();
+          if (!streamCompleted) appendProgress("Live worker log disconnected.");
+        };
+      } else {
         resolveStreamOpen();
-        if (requestFailed) stopElapsedTimer();
-        if (!streamCompleted) appendProgress("Live worker log disconnected.");
-      };
+      }
 
       const payload = {
         url: loginUrl,
@@ -233,22 +246,33 @@
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            "X-Manual-Progress-ID": progressId
+            ...(progressId ? { "X-Manual-Progress-ID": progressId } : {})
           },
           body: JSON.stringify(payload),
           cache: "no-store"
         });
         responseReceived = true;
         if ((response.headers.get("content-type") || "").startsWith("video/webm")) {
-          const error = decodeURIComponent(response.headers.get("X-Worker-Error") || "Authentication failed");
+          const encodedCode = response.headers.get("X-Worker-Code");
+          const encodedError = response.headers.get("X-Worker-Error");
+          const workerCode = encodedCode ? decodeURIComponent(encodedCode) : "";
+          const error = encodedError
+            ? decodeURIComponent(encodedError)
+            : "Authentication failed";
           failureVideoUrl = URL.createObjectURL(await response.blob());
           const download = document.createElement("a");
           download.href = failureVideoUrl;
-          download.download = "stellantis-auth-failure.webm";
-          download.textContent = "Download failure recording";
+          download.download = "stellantis-auth-recording.webm";
+          download.textContent = "Download authentication recording";
+          if (response.ok && workerCode) {
+            code.textContent = workerCode;
+            result.hidden = false;
+          }
           status.textContent =
             `HTTP ${response.status} ${response.statusText} (${elapsedOutput.textContent})`;
-          responseOutput.textContent = `${error}\nThe worker deletes its temporary recording after sending it.`;
+          responseOutput.textContent = response.ok && workerCode
+            ? "Authentication succeeded. The worker deletes its temporary recording after sending it."
+            : `${error}\nThe worker deletes its temporary recording after sending it.`;
           responseOutput.append(document.createElement("br"), download);
           responseSection.hidden = false;
           return;
@@ -268,6 +292,10 @@
           result.hidden = false;
         }
         responseOutput.textContent = body || "(empty response body)";
+        if (response.ok && parsed && parsed.code && payload.record_video) {
+          responseOutput.textContent +=
+            "\nRecording was requested but could not be finalized.";
+        }
         responseSection.hidden = false;
       } catch (error) {
         requestFailed = true;
@@ -281,7 +309,7 @@
         if (responseReceived || streamCompleted || (requestFailed && streamFailed)) {
           stopElapsedTimer();
         }
-        if (responseReceived || streamCompleted || streamFailed) {
+        if (progressStream && (responseReceived || streamCompleted || streamFailed)) {
           progressStream.close();
         }
       }
