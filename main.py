@@ -32,6 +32,7 @@ def configured_timeout(name, default):
 
 DEFAULT_TIMEOUT_PAGE = configured_timeout("TIMEOUT_PAGE", 50000)
 DEFAULT_TIMEOUT_INPUT = configured_timeout("TIMEOUT_INPUT", 90000)
+DEFAULT_TIMEOUT_POST_SUBMIT = configured_timeout("TIMEOUT_POST_SUBMIT", 180000)
 FAILED_CONTEXT_CLOSE_TIMEOUT = 15
 BROWSER_SHUTDOWN_TIMEOUT = 5
 BROWSER_START_TIMEOUT = 30
@@ -400,7 +401,8 @@ async def fetch(request: Request):
             False,
         )
         log_process(
-            f"Auth timeouts page_ms={timeout_page} input_ms={timeout_input}",
+            f"Auth timeouts page_ms={timeout_page} input_ms={timeout_input} "
+            f"post_submit_ms={DEFAULT_TIMEOUT_POST_SUBMIT}",
             process_id,
             True,
         )
@@ -674,9 +676,9 @@ async def fetch(request: Request):
                 page.click(SELECTORS["submit"], timeout=action_timeout),
                 process_id,
             )
-            post_submit_deadline = time.perf_counter() + (
-                timeout_page + min(timeout_page, 8000)
-            ) / 1000
+            post_submit_deadline = (
+                time.perf_counter() + DEFAULT_TIMEOUT_POST_SUBMIT / 1000
+            )
 
             step = "wait for login redirect"
             log_process("Waiting for redirects...", process_id, debug)
@@ -732,10 +734,6 @@ async def fetch(request: Request):
                         step,
                         page.click(SELECTORS["authorize"], timeout=action_timeout),
                         process_id,
-                    )
-                    post_submit_deadline = min(
-                        post_submit_deadline,
-                        time.perf_counter() + timeout_page / 1000,
                     )
                 elif consent_result == "code":
                     log_process(
