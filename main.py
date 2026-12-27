@@ -30,7 +30,7 @@ def configured_timeout(name, default):
     return timeout
 
 DEFAULT_TIMEOUT_PAGE = configured_timeout("TIMEOUT_PAGE", 50000)
-DEFAULT_TIMEOUT_INPUT = configured_timeout("TIMEOUT_INPUT", 50000)
+DEFAULT_TIMEOUT_INPUT = configured_timeout("TIMEOUT_INPUT", 90000)
 
 browser_process_id = None
 process_starts = {}

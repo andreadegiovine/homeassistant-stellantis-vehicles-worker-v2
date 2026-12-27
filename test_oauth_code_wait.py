@@ -36,7 +36,7 @@ def load_fetch(browser):
         "browser": browser,
         "browser_lock": asyncio.Lock(),
         "DEFAULT_TIMEOUT_PAGE": 50000,
-        "DEFAULT_TIMEOUT_INPUT": 50000,
+        "DEFAULT_TIMEOUT_INPUT": 90000,
         "trace_step": trace_step,
         "log_process": log_process,
         "log_start_process": log_process,
@@ -134,19 +134,22 @@ class TestResponse:
 
 
 class Request:
-    def __init__(self, record_video=False, allow_video=False):
+    def __init__(self, record_video=False, allow_video=False, timeout_input=None):
         self.record_video = record_video
         self.state = SimpleNamespace(allow_video=allow_video)
+        self.timeout_input = timeout_input
 
     async def json(self):
-        return {
+        payload = {
             "url": "https://idpcvs.peugeot.com/test",
             "email": "synthetic",
             "password": "synthetic",
             "timeout_page": 80,
-            "timeout_input": 50000,
             "record_video": self.record_video,
         }
+        if self.timeout_input is not None:
+            payload["timeout_input"] = self.timeout_input
+        return payload
 
 
 class Video:
@@ -170,6 +173,7 @@ class Browser:
         self.consent_wait_cancelled = False
         self.video = None
         self.video_path = None
+        self.login_selector_timeouts = []
         self.frames = [self]
         self.diagnostic_calls = 0
         self.diagnostic_fields = [{
@@ -200,6 +204,8 @@ class Browser:
         return None
 
     async def wait_for_selector(self, *args, **kwargs):
+        if "gigya-login-form" in args[0]:
+            self.login_selector_timeouts.append(kwargs.get("timeout"))
         if self.mode == "login-selector-timeout" and "username" in args[0]:
             raise TimeoutError("synthetic email selector timeout")
         if "cvs_from" in args[0]:
@@ -296,6 +302,12 @@ class OAuthCodeWaitTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_callback_arriving_before_wait_is_not_lost(self):
         self.assertEqual(await self.run_case("early"), (200, "synthetic-code"))
+
+    async def test_default_login_input_timeout_is_90_seconds(self):
+        browser = Browser("early")
+        result = await load_fetch(browser)(Request())
+        self.assertEqual(result, (200, "synthetic-code"))
+        self.assertEqual(browser.login_selector_timeouts, [90000, 90000])
 
     async def test_delayed_callback_keeps_context_open(self):
         self.assertEqual(await self.run_case("delayed"), (200, "synthetic-code"))
