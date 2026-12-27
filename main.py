@@ -473,12 +473,67 @@ async def fetch(request: Request):
                         readOnly: Boolean(element.readOnly)
                     };
                 })"""
+                alert_script = r"""elements => elements
+                    .filter(element => element.getClientRects().length > 0 &&
+                        getComputedStyle(element).visibility !== "hidden" &&
+                        getComputedStyle(element).display !== "none")
+                    .slice(0, 10)
+                    .map(element => ({
+                        tag: element.tagName,
+                        role: element.getAttribute("role"),
+                        className: typeof element.className === "string"
+                            ? element.className.slice(0, 120) : "",
+                        errorCode: element.getAttribute("data-error-code"),
+                        text: (element.innerText || element.textContent || "")
+                            .replace(/\s+/g, " ").trim().slice(0, 240)
+                    }))"""
+                loader_script = """elements => elements
+                    .filter(element => element.getClientRects().length > 0 &&
+                        getComputedStyle(element).visibility !== "hidden" &&
+                        getComputedStyle(element).display !== "none")
+                    .slice(0, 10)
+                    .map(element => ({
+                        tag: element.tagName,
+                        role: element.getAttribute("role"),
+                        className: typeof element.className === "string"
+                            ? element.className.slice(0, 120) : "",
+                        ariaBusy: element.getAttribute("aria-busy")
+                    }))"""
+
+                def redact_auth_value(value):
+                    value = re.sub(r"\s+", " ", value).strip()
+                    for secret, flags in ((email, re.IGNORECASE), (password, 0)):
+                        if isinstance(secret, str) and secret:
+                            value = re.sub(
+                                re.escape(secret),
+                                "[redacted]",
+                                value,
+                                flags=flags,
+                            )
+                    return safe_error_message(value)
+
                 for index, frame in enumerate(page.frames[:5]):
                     try:
                         fields = await asyncio.wait_for(
                             frame.locator("input").evaluate_all(field_script),
                             timeout=1000,
                         )
+                        alerts = await asyncio.wait_for(
+                            frame.locator(
+                                '[role="alert"],[aria-live="assertive"],'
+                                ".gigya-error-msg,.gigya-error-code,"
+                                ".error-message,.alert-danger"
+                            ).evaluate_all(alert_script),
+                            timeout=1000,
+                        )
+                        loaders = await asyncio.wait_for(
+                            frame.locator(
+                                '[role="progressbar"],[aria-busy="true"],'
+                                ".gigya-loader,.spinner,.loading,.loader"
+                            ).evaluate_all(loader_script),
+                            timeout=1000,
+                        )
+                        title = await asyncio.wait_for(frame.title(), timeout=1000)
                     except Exception as diagnostic_error:
                         log_process(
                             f"Login DOM diagnostic failed frame={index} "
@@ -488,9 +543,14 @@ async def fetch(request: Request):
                         )
                         continue
                     visible_fields = [field for field in fields if field["visible"]][:20]
+                    visible_alerts = [
+                        {**alert, "text": redact_auth_value(alert["text"])}
+                        for alert in alerts
+                    ]
                     log_process(
-                        f"Login DOM diagnostic frame={index} url={safe_url(frame.url)} "
-                        f"visible_inputs={visible_fields}",
+                        f"Auth DOM diagnostic frame={index} url={safe_url(frame.url)} "
+                        f"title={redact_auth_value(title)} visible_inputs={visible_fields} "
+                        f"visible_alerts={visible_alerts} visible_loaders={loaders}",
                         process_id,
                         True,
                     )
@@ -647,6 +707,15 @@ async def fetch(request: Request):
 
     except Exception as e:
         detail = safe_error_message(e)
+        if step == "wait for OAuth code" and page is not None:
+            try:
+                await diagnose_login_fields()
+            except Exception as diagnostic_error:
+                log_process(
+                    f"Final auth DOM diagnostic failed type={type(diagnostic_error).__name__}",
+                    process_id,
+                    True,
+                )
         log_process(
             f"Error at step={step} type={type(e).__name__}"
             + (f" detail={detail}" if detail else ""),
