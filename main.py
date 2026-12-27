@@ -622,47 +622,47 @@ async def manual_auth_test(request: Request):
 async def healthcheck():
     global playwright, browser
 
-    process_id = uuid.uuid4().hex[:8]
-
-    log_start_process(process_id)
-    log_process("HTTP request received method=GET path=/health", process_id, True)
-
     if browser_lock.locked():
-        log_process("Health check bypassed browser probe while authentication is active", process_id, True)
-        log_end_process(process_id)
-        return {
-            "status": "ok"
-        }
+        return {"status": "ok"}
 
     async with browser_lock:
-        log_process("Check browser", process_id,True)
         try:
-            context = await asyncio.wait_for(
-                browser.new_context(),
-                timeout=10000
+            if browser and browser.is_connected():
+                return {"status": "ok"}
+        except Exception as error:
+            process_id = uuid.uuid4().hex[:8]
+            log_process(
+                f"Browser connection check failed type={type(error).__name__}; restarting",
+                process_id,
+                True,
             )
-            page = await context.new_page()
-            await page.goto("about:blank", timeout=10000)
-            await context.close()
 
-        except Exception as e:
-            log_process(f"Restarting browser: {e}", process_id,True)
-            try:
-                if browser:
-                    await browser.close()
-            except Exception:
-                pass
+        process_id = uuid.uuid4().hex[:8]
+        log_start_process(process_id)
+        log_process("HTTP request received method=GET path=/health", process_id, True)
+        log_process("Browser disconnected; restarting", process_id, True)
+        try:
+            if browser:
+                await browser.close()
+        except Exception as error:
+            log_process(
+                f"Browser close before restart failed type={type(error).__name__}: "
+                f"{safe_error_message(error)}",
+                process_id,
+                True,
+            )
+        try:
+            if playwright:
+                await playwright.stop()
+        except Exception as error:
+            log_process(
+                f"Playwright stop before restart failed type={type(error).__name__}: "
+                f"{safe_error_message(error)}",
+                process_id,
+                True,
+            )
 
-            try:
-                if playwright:
-                    await playwright.stop()
-            except Exception:
-                pass
+        await start_browser()
+        log_end_process(process_id)
 
-            await start_browser()
-
-    log_end_process(process_id)
-
-    return {
-        "status": "ok"
-    }
+    return {"status": "ok"}
