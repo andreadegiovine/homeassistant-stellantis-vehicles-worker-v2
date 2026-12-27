@@ -92,8 +92,10 @@ def load_fetch(browser, progress_channel=None):
 
     restart_calls = []
 
-    async def restart_browser(process_id):
+    async def restart_browser(process_id, after_browser_close=None):
         restart_calls.append(process_id)
+        if after_browser_close is not None:
+            await after_browser_close()
 
     namespace = {
         "asyncio": asyncio,
@@ -110,6 +112,8 @@ def load_fetch(browser, progress_channel=None):
         "manual_progress_channels": progress_channels,
         "manual_progress_processes": progress_processes,
         "FAILED_CONTEXT_CLOSE_TIMEOUT": 0.01,
+        "FILL_RETRY_DELAY": 0.001,
+        "FILL_RETRY_COUNT": 3,
         "DEFAULT_TIMEOUT_PAGE": 50000,
         "DEFAULT_TIMEOUT_INPUT": 90000,
         "trace_step": trace_step,
@@ -271,6 +275,7 @@ class Browser:
         self.delivered = False
         self.closed = False
         self.fill_timeouts = []
+        self.fill_attempts = []
         self.consent_waits = 0
         self.consent_wait_cancelled = False
         self.video = None
@@ -354,7 +359,7 @@ class Browser:
             if self.mode == "code-before-consent" and "gigya-login-form" in selector:
                 await self.deliver()
             return None
-        if self.mode in {"early", "late-consent", "slow-password"}:
+        if self.mode in {"early", "late-consent", "slow-password", "fill-retry"}:
             await self.deliver()
         elif self.mode == "delayed":
             async def later():
@@ -407,9 +412,17 @@ class Locator:
 
     async def fill(self, value, timeout):
         self.browser.fill_timeouts.append(timeout)
+        field = "email" if "username" in self.selector else "password"
         self.browser.input_events.append(
-            ("fill", "email" if "username" in self.selector else "password")
+            ("fill", field)
         )
+        self.browser.fill_attempts.append(field)
+        if (
+            self.browser.mode == "fill-retry"
+            and field == "email"
+            and self.browser.fill_attempts.count("email") == 1
+        ):
+            raise TimeoutError("synthetic transient fill timeout")
         if self.browser.mode == "fill-timeout" and "username" in self.selector:
             raise TimeoutError("synthetic action timeout")
 
@@ -440,6 +453,14 @@ class OAuthCodeWaitTests(unittest.IsolatedAsyncioTestCase):
             browser.input_events.index(("fill", "email")),
             browser.input_events.index(("wait", "password")),
         )
+
+    async def test_transient_email_fill_failure_retries_after_delay(self):
+        browser = Browser("fill-retry")
+        result = await load_fetch(browser)(Request())
+
+        self.assertEqual(result, (200, "synthetic-code"))
+        self.assertEqual(browser.fill_attempts.count("email"), 2)
+        self.assertEqual(browser.fill_attempts.count("password"), 1)
 
     async def test_manual_progress_streams_logs_and_completion(self):
         queue = asyncio.Queue()
@@ -507,6 +528,18 @@ class OAuthCodeWaitTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result[0], 400)
         self.assertEqual(len(fetch.restart_calls), 1)
 
+    async def test_hung_context_cleanup_finalizes_recording_before_restart(self):
+        browser = Browser("hang-close")
+        result = await load_fetch(browser)(
+            Request(record_video=True, allow_video=True)
+        )
+
+        self.assertEqual(
+            result,
+            ("video", b"synthetic-video", "TimeoutError", 400, None),
+        )
+        self.assertFalse(browser.video_path.exists())
+
     async def test_hung_failure_video_finalization_returns_worker_error(self):
         browser = Browser("hang-video-finalize")
         result = await load_fetch(browser)(Request(record_video=True, allow_video=True))
@@ -557,12 +590,25 @@ class OAuthCodeWaitTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_stalled_input_action_has_a_bounded_timeout(self):
         browser = Browser("fill-timeout")
-        result = await load_fetch(browser)(Request())
+        logs = asyncio.Queue()
+        result = await load_fetch(browser, logs)(
+            Request(progress_id="test-progress")
+        )
         self.assertEqual(result[0], 400)
         self.assertIn("synthetic action timeout", result[1])
-        self.assertEqual(browser.fill_timeouts, [10000])
+        self.assertEqual(browser.fill_timeouts, [20000] * 4)
+        self.assertEqual(browser.fill_attempts.count("email"), 4)
         self.assertEqual(browser.diagnostic_calls, 3)
         self.assertTrue(browser.closed)
+        log_messages = []
+        while not logs.empty():
+            event = logs.get_nowait()
+            if event["type"] == "log":
+                log_messages.append(event["message"])
+        for retry in range(1, 4):
+            self.assertTrue(
+                any(f"retry {retry}/3 after 0.001s" in message for message in log_messages)
+            )
 
     async def test_login_selector_timeout_collects_value_free_input_diagnostics(self):
         browser = Browser("login-selector-timeout")

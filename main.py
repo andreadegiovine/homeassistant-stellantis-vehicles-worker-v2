@@ -35,6 +35,8 @@ DEFAULT_TIMEOUT_INPUT = configured_timeout("TIMEOUT_INPUT", 90000)
 FAILED_CONTEXT_CLOSE_TIMEOUT = 15
 BROWSER_SHUTDOWN_TIMEOUT = 5
 BROWSER_START_TIMEOUT = 30
+FILL_RETRY_DELAY = 5
+FILL_RETRY_COUNT = 3
 
 browser_process_id = None
 process_starts = {}
@@ -209,7 +211,7 @@ async def start_browser():
     )
     log_start_browser()
 
-async def restart_browser(process_id):
+async def restart_browser(process_id, after_browser_close=None):
     global playwright, browser
 
     old_browser = browser
@@ -224,6 +226,17 @@ async def restart_browser(process_id):
             log_process(
                 f"Browser close before restart failed type={type(error).__name__}: "
                 f"{safe_error_message(error)}",
+                process_id,
+                True,
+            )
+
+    if after_browser_close is not None:
+        try:
+            await after_browser_close()
+        except Exception as error:
+            log_process(
+                f"Browser recovery recording finalization failed "
+                f"type={type(error).__name__}: {safe_error_message(error)}",
                 process_id,
                 True,
             )
@@ -338,6 +351,7 @@ async def fetch(request: Request):
     debug = False
     record_video = False
     video_temp_dir = None
+    recovery_video_content = None
 
     async def finalize_recording():
         if page is None or page.video is None:
@@ -487,7 +501,7 @@ async def fetch(request: Request):
             page.on("response", on_response)
             page.on("request", on_request)
 
-            action_timeout = min(timeout_input, 10000)
+            action_timeout = min(timeout_input, 20000)
             step = "navigate to login page"
             log_process(f"Navigating to login: {safe_url(url)}", process_id, debug)
             await trace_step(
@@ -612,15 +626,27 @@ async def fetch(request: Request):
                     raise
 
             async def fill_login_field(stage, selector, value):
-                try:
-                    await trace_step(
-                        stage,
-                        page.locator(selector).fill(value, timeout=action_timeout),
-                        process_id,
-                    )
-                except Exception:
-                    await diagnose_login_fields()
-                    raise
+                for attempt in range(FILL_RETRY_COUNT + 1):
+                    try:
+                        await trace_step(
+                            stage if attempt == 0 else f"retry {stage} attempt={attempt}",
+                            page.locator(selector).fill(value, timeout=action_timeout),
+                            process_id,
+                        )
+                        return
+                    except Exception as fill_error:
+                        if attempt == FILL_RETRY_COUNT:
+                            await diagnose_login_fields()
+                            raise
+                        retry_number = attempt + 1
+                        log_process(
+                            f"{stage} failed type={type(fill_error).__name__}; "
+                            f"retry {retry_number}/{FILL_RETRY_COUNT} "
+                            f"after {FILL_RETRY_DELAY}s",
+                            process_id,
+                            True,
+                        )
+                        await asyncio.sleep(FILL_RETRY_DELAY)
 
             step = "wait for login form"
             log_process("Waiting for login form...", process_id, debug)
@@ -802,9 +828,17 @@ async def fetch(request: Request):
                     process_id,
                     True,
                 )
+                async def finalize_video_before_driver_shutdown():
+                    nonlocal recovery_video_content
+                    if record_video:
+                        recovery_video_content = await finalize_recording()
+
                 try:
                     async with browser_lock:
-                        await restart_browser(process_id)
+                        await restart_browser(
+                            process_id,
+                            after_browser_close=finalize_video_before_driver_shutdown,
+                        )
                 except Exception as restart_error:
                     log_process(
                         f"Browser restart after context close timeout failed "
@@ -821,6 +855,15 @@ async def fetch(request: Request):
                     True,
                 )
             log_end_context(process_id, debug)
+
+        if recovery_video_content:
+            return video_http_response(
+                recovery_video_content,
+                None if captured_code else detail or type(e).__name__,
+                process_id,
+                status=200 if captured_code else 400,
+                code=captured_code,
+            )
 
         if record_video and page is not None:
             video_content = await finalize_recording()
