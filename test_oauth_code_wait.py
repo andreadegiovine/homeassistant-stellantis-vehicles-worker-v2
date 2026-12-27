@@ -46,6 +46,29 @@ def load_fetch(browser):
     exec(compile(ast.Module(body=[fetch], type_ignores=[]), "worker_route", "exec"), namespace)
     return namespace["fetch"]
 
+def load_healthcheck(browser_lock):
+    tree = ast.parse(Path(__file__).with_name("main.py").read_text())
+    healthcheck = next(
+        node for node in tree.body
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "healthcheck"
+    )
+    healthcheck.decorator_list = []
+    namespace = {
+        "asyncio": asyncio,
+        "uuid": uuid,
+        "browser_lock": browser_lock,
+        "browser": None,
+        "playwright": None,
+        "log_start_process": lambda *args: None,
+        "log_process": lambda *args: None,
+        "log_end_process": lambda *args: None,
+    }
+    exec(
+        compile(ast.Module(body=[healthcheck], type_ignores=[]), "healthcheck", "exec"),
+        namespace,
+    )
+    return namespace["healthcheck"]
+
 
 class Request:
     async def json(self):
@@ -54,7 +77,7 @@ class Request:
             "email": "synthetic",
             "password": "synthetic",
             "timeout_page": 80,
-            "timeout_input": 80,
+            "timeout_input": 50000,
         }
 
 
@@ -65,6 +88,7 @@ class Browser:
         self.task = None
         self.delivered = False
         self.closed = False
+        self.type_timeouts = []
 
     async def new_context(self, **kwargs):
         return self
@@ -82,6 +106,9 @@ class Browser:
         return None
 
     async def type(self, *args, **kwargs):
+        self.type_timeouts.append(kwargs["timeout"])
+        if self.mode == "type-timeout" and "username" in args[0]:
+            raise TimeoutError("synthetic action timeout")
         return None
 
     async def wait_for_load_state(self, *args, **kwargs):
@@ -97,7 +124,7 @@ class Browser:
         await self.callbacks["requestfailed"](CallbackRequest())
         self.delivered = True
 
-    async def click(self, selector):
+    async def click(self, selector, **kwargs):
         if "cvs_from" not in selector:
             return None
         if self.mode == "early":
@@ -111,7 +138,7 @@ class Browser:
         return None
 
     async def close(self):
-        if self.mode != "missing":
+        if self.mode in {"early", "delayed"}:
             assert self.delivered
         self.closed = True
 
@@ -136,11 +163,28 @@ class OAuthCodeWaitTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result[0], 400)
         self.assertIn("TimeoutError", result[1])
 
+    async def test_stalled_input_action_has_a_bounded_timeout(self):
+        browser = Browser("type-timeout")
+        result = await load_fetch(browser)(Request())
+        self.assertEqual(result[0], 400)
+        self.assertIn("synthetic action timeout", result[1])
+        self.assertEqual(browser.type_timeouts, [10000])
+        self.assertTrue(browser.closed)
+
     async def test_previous_callback_does_not_unblock_next_request(self):
         await self.run_case("early")
         result = await self.run_case("missing")
         self.assertEqual(result[0], 400)
         self.assertIn("TimeoutError", result[1])
+
+    async def test_healthcheck_returns_while_auth_holds_browser_lock(self):
+        browser_lock = asyncio.Lock()
+        await browser_lock.acquire()
+        try:
+            result = await asyncio.wait_for(load_healthcheck(browser_lock)(), 0.1)
+        finally:
+            browser_lock.release()
+        self.assertEqual(result, {"status": "ok"})
 
 
 if __name__ == "__main__":
