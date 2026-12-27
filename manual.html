@@ -59,6 +59,11 @@
   </form>
 
   <p id="status" role="status" aria-live="polite"></p>
+  <section id="progress-section" hidden>
+    <h2>Request progress</h2>
+    <p id="elapsed">Elapsed: 0.0s</p>
+    <pre id="progress-log" aria-live="polite"></pre>
+  </section>
   <section id="result" hidden>
     <h2>OAuth code</h2>
     <pre id="code"></pre>
@@ -79,6 +84,9 @@
     const code = document.querySelector("#code");
     const responseSection = document.querySelector("#response-section");
     const responseOutput = document.querySelector("#response");
+    const progressSection = document.querySelector("#progress-section");
+    const elapsedOutput = document.querySelector("#elapsed");
+    const progressOutput = document.querySelector("#progress-log");
     let brands = {};
     let loginUrl = "";
     let failureVideoUrl = "";
@@ -148,12 +156,65 @@
       status.textContent = "Request in progress...";
       result.hidden = true;
       responseSection.hidden = true;
+      progressSection.hidden = false;
       code.textContent = "";
       responseOutput.textContent = "";
+      progressOutput.textContent = "";
       if (failureVideoUrl) {
         URL.revokeObjectURL(failureVideoUrl);
         failureVideoUrl = "";
       }
+
+      const requestStartedAt = performance.now();
+      let responseReceived = false;
+      let streamCompleted = false;
+      let streamFailed = false;
+      let requestFailed = false;
+      const updateElapsed = () => {
+        elapsedOutput.textContent =
+          `Elapsed: ${((performance.now() - requestStartedAt) / 1000).toFixed(1)}s`;
+      };
+      const elapsedTimer = setInterval(updateElapsed, 250);
+      const stopElapsedTimer = () => {
+        clearInterval(elapsedTimer);
+        updateElapsed();
+      };
+      const appendProgress = (message) => {
+        progressOutput.textContent += `${message}\n`;
+        progressOutput.scrollTop = progressOutput.scrollHeight;
+      };
+      const progressId = crypto.randomUUID();
+      const progressStream = new EventSource(`/manual/events/${progressId}`);
+      let resolveStreamOpen;
+      const streamOpen = new Promise((resolve) => {
+        resolveStreamOpen = resolve;
+      });
+      progressStream.onopen = () => {
+        appendProgress("Connected to live worker log.");
+        resolveStreamOpen();
+      };
+      progressStream.onmessage = (event) => {
+        try {
+          const entry = JSON.parse(event.data);
+          if (entry.type === "log") {
+            appendProgress(entry.message);
+          } else if (entry.type === "done") {
+            streamCompleted = true;
+            appendProgress("Worker process finished.");
+            if (!responseReceived) stopElapsedTimer();
+            if (responseReceived) progressStream.close();
+          }
+        } catch {
+          appendProgress("Could not parse a worker log event.");
+        }
+      };
+      progressStream.onerror = () => {
+        streamFailed = true;
+        progressStream.close();
+        resolveStreamOpen();
+        if (requestFailed) stopElapsedTimer();
+        if (!streamCompleted) appendProgress("Live worker log disconnected.");
+      };
 
       const payload = {
         url: loginUrl,
@@ -163,13 +224,21 @@
       };
 
       try {
-        const endpoint = payload.record_video ? "/manual/test" : "/";
+        await Promise.race([
+          streamOpen,
+          new Promise((resolve) => setTimeout(resolve, 1500))
+        ]);
+        const endpoint = "/manual/test";
         const response = await fetch(endpoint, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "X-Manual-Progress-ID": progressId
+          },
           body: JSON.stringify(payload),
           cache: "no-store"
         });
+        responseReceived = true;
         if ((response.headers.get("content-type") || "").startsWith("video/webm")) {
           const error = decodeURIComponent(response.headers.get("X-Worker-Error") || "Authentication failed");
           failureVideoUrl = URL.createObjectURL(await response.blob());
@@ -177,7 +246,8 @@
           download.href = failureVideoUrl;
           download.download = "stellantis-auth-failure.webm";
           download.textContent = "Download failure recording";
-          status.textContent = `HTTP ${response.status} ${response.statusText}`;
+          status.textContent =
+            `HTTP ${response.status} ${response.statusText} (${elapsedOutput.textContent})`;
           responseOutput.textContent = `${error}\nThe worker deletes its temporary recording after sending it.`;
           responseOutput.append(document.createElement("br"), download);
           responseSection.hidden = false;
@@ -191,7 +261,8 @@
           parsed = null;
         }
 
-        status.textContent = `HTTP ${response.status} ${response.statusText}`;
+        status.textContent =
+          `HTTP ${response.status} ${response.statusText} (${elapsedOutput.textContent})`;
         if (response.ok && parsed && parsed.code) {
           code.textContent = parsed.code;
           result.hidden = false;
@@ -199,12 +270,20 @@
         responseOutput.textContent = body || "(empty response body)";
         responseSection.hidden = false;
       } catch (error) {
-        status.textContent = "The request did not receive an HTTP response.";
+        requestFailed = true;
+        status.textContent =
+          `The request did not receive an HTTP response (${elapsedOutput.textContent}).`;
         responseOutput.textContent = String(error);
         responseSection.hidden = false;
       } finally {
         form.elements.password.value = "";
         button.disabled = false;
+        if (responseReceived || streamCompleted || (requestFailed && streamFailed)) {
+          stopElapsedTimer();
+        }
+        if (responseReceived || streamCompleted || streamFailed) {
+          progressStream.close();
+        }
       }
     });
 
