@@ -345,6 +345,7 @@ async def fetch(request: Request):
             page.on("response", on_response)
             page.on("request", on_request)
 
+            action_timeout = min(timeout_input, 10000)
             step = "navigate to login page"
             log_process(f"Navigating to login: {safe_url(url)}", process_id, debug)
             await trace_step(
@@ -377,12 +378,12 @@ async def fetch(request: Request):
             log_process("Filling credentials...", process_id, debug)
             await trace_step(
                 "fill email field",
-                page.type(SELECTORS["email"], email, delay=50),
+                page.type(SELECTORS["email"], email, delay=50, timeout=action_timeout),
                 process_id,
             )
             await trace_step(
                 "fill password field",
-                page.type(SELECTORS["password"], password, delay=50),
+                page.type(SELECTORS["password"], password, delay=50, timeout=action_timeout),
                 process_id,
             )
 
@@ -390,7 +391,7 @@ async def fetch(request: Request):
             log_process("Submitting login form...", process_id, debug)
             await trace_step(
                 step,
-                page.click(SELECTORS["submit"]),
+                page.click(SELECTORS["submit"], timeout=action_timeout),
                 process_id,
             )
 
@@ -419,7 +420,7 @@ async def fetch(request: Request):
                 log_process("Submitting confirm form...", process_id, debug)
                 await trace_step(
                     step,
-                    page.click(SELECTORS["authorize"]),
+                    page.click(SELECTORS["authorize"], timeout=action_timeout),
                     process_id,
                 )
             except Exception as e:
@@ -471,6 +472,13 @@ async def healthcheck():
 
     log_start_process(process_id)
     log_process("HTTP request received method=GET path=/health", process_id, True)
+
+    if browser_lock.locked():
+        log_process("Health check bypassed browser probe while authentication is active", process_id, True)
+        log_end_process(process_id)
+        return {
+            "status": "ok"
+        }
 
     async with browser_lock:
         log_process("Check browser", process_id,True)
