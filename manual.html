@@ -292,9 +292,9 @@
           result.hidden = false;
         }
         responseOutput.textContent = body || "(empty response body)";
-        if (response.ok && parsed && parsed.code && payload.record_video) {
+        if (payload.record_video) {
           responseOutput.textContent +=
-            "\nRecording was requested but could not be finalized.";
+            "\nNo video recording was returned; see the worker logs for recording diagnostics.";
         }
         responseSection.hidden = false;
       } catch (error) {
