@@ -9,8 +9,10 @@
     body { max-width: 42rem; margin: 2rem auto; padding: 0 1rem; }
     label { display: block; margin-top: 1rem; font-weight: 600; }
     input, select { box-sizing: border-box; width: 100%; padding: 0.6rem; margin-top: 0.3rem; }
+    input[type="checkbox"] { width: auto; margin-right: 0.4rem; }
     button { margin-top: 1.2rem; padding: 0.65rem 1rem; }
     .warning { border-left: 4px solid #d89b00; padding-left: 0.8rem; }
+    .record-video { font-weight: 400; }
     pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 1rem; background: #7772; }
     #code { font-size: 1.2rem; font-weight: 700; }
   </style>
@@ -21,6 +23,8 @@
     Credentials are sent to this worker over HTTPS and are not saved by this page.
     Use only on a trusted device. Select the same brand and country/region as your
     Home Assistant integration; the authorize URL is built from its public configuration.
+    Failure recordings may show account details. They are temporary and returned only
+    to this browser; redact them before sharing.
   </p>
 
   <form id="auth-form" autocomplete="off">
@@ -45,6 +49,11 @@
 
     <label for="password">Password</label>
     <input id="password" name="password" type="password" required autocomplete="new-password">
+
+    <label class="record-video">
+      <input id="record-video" name="record_video" type="checkbox">
+      Record a video if authentication fails
+    </label>
 
     <button id="submit" type="submit" disabled>Get OAuth code</button>
   </form>
@@ -72,6 +81,7 @@
     const responseOutput = document.querySelector("#response");
     let brands = {};
     let loginUrl = "";
+    let failureVideoUrl = "";
 
     function updateLoginUrl() {
       const brand = brands[brandSelect.value];
@@ -140,20 +150,39 @@
       responseSection.hidden = true;
       code.textContent = "";
       responseOutput.textContent = "";
+      if (failureVideoUrl) {
+        URL.revokeObjectURL(failureVideoUrl);
+        failureVideoUrl = "";
+      }
 
       const payload = {
         url: loginUrl,
         email: form.elements.email.value,
-        password: form.elements.password.value
+        password: form.elements.password.value,
+        record_video: form.elements.record_video.checked
       };
 
       try {
-        const response = await fetch("/", {
+        const endpoint = payload.record_video ? "/manual/test" : "/";
+        const response = await fetch(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
           cache: "no-store"
         });
+        if ((response.headers.get("content-type") || "").startsWith("video/webm")) {
+          const error = decodeURIComponent(response.headers.get("X-Worker-Error") || "Authentication failed");
+          failureVideoUrl = URL.createObjectURL(await response.blob());
+          const download = document.createElement("a");
+          download.href = failureVideoUrl;
+          download.download = "stellantis-auth-failure.webm";
+          download.textContent = "Download failure recording";
+          status.textContent = `HTTP ${response.status} ${response.statusText}`;
+          responseOutput.textContent = `${error}\nThe worker deletes its temporary recording after sending it.`;
+          responseOutput.append(document.createElement("br"), download);
+          responseSection.hidden = false;
+          return;
+        }
         const body = await response.text();
         let parsed;
         try {

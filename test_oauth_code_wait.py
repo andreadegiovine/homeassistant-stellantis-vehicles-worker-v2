@@ -1,10 +1,12 @@
 import ast
 import asyncio
 from pathlib import Path
+import tempfile
 import time
 import unittest
 import uuid
 from urllib.parse import parse_qs, urlparse
+from types import SimpleNamespace
 
 
 def load_fetch(browser):
@@ -26,8 +28,11 @@ def load_fetch(browser):
         "asyncio": asyncio,
         "time": time,
         "uuid": uuid,
+        "tempfile": tempfile,
+        "Path": Path,
         "parse_qs": parse_qs,
         "urlparse": urlparse,
+        "quote": lambda value, safe="": value,
         "browser": browser,
         "browser_lock": asyncio.Lock(),
         "DEFAULT_TIMEOUT_PAGE": 50000,
@@ -39,6 +44,7 @@ def load_fetch(browser):
         "log_end_context": log_process,
         "log_end_process": log_process,
         "http_response": lambda message, process_id, status=400: (status, message),
+        "video_http_response": lambda content, error, process_id: ("video", content, error),
         "safe_url": lambda url: url,
         "safe_error_message": lambda error: str(error),
         "is_login_url": lambda url: url.startswith("https://idpcvs.peugeot.com/"),
@@ -69,8 +75,37 @@ def load_healthcheck(browser_lock):
     )
     return namespace["healthcheck"]
 
+def load_video_http_response():
+    tree = ast.parse(Path(__file__).with_name("main.py").read_text())
+    helper = next(
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "video_http_response"
+    )
+    namespace = {
+        "Response": TestResponse,
+        "ko_count": 0,
+        "quote": lambda value, safe="": value,
+        "log_process": lambda *args: None,
+        "log_end_process": lambda *args: None,
+    }
+    exec(compile(ast.Module(body=[helper], type_ignores=[]), "video_response", "exec"), namespace)
+    return namespace["video_http_response"]
+
+
+class TestResponse:
+    def __init__(self, content, status_code, media_type, headers):
+        self.body = content
+        self.status_code = status_code
+        self.media_type = media_type
+        self.headers = {key.lower(): value for key, value in headers.items()}
+        self.headers["content-type"] = media_type
+
 
 class Request:
+    def __init__(self, record_video=False, allow_video=False):
+        self.record_video = record_video
+        self.state = SimpleNamespace(allow_video=allow_video)
+
     async def json(self):
         return {
             "url": "https://idpcvs.peugeot.com/test",
@@ -78,19 +113,37 @@ class Request:
             "password": "synthetic",
             "timeout_page": 80,
             "timeout_input": 50000,
+            "record_video": self.record_video,
         }
+
+
+class Video:
+    def __init__(self, path):
+        self.file_path = path
+
+    async def path(self):
+        return str(self.file_path)
 
 
 class Browser:
     def __init__(self, mode):
         self.mode = mode
+        self.url = "https://idpcvs.peugeot.com/test"
         self.callbacks = {}
         self.task = None
         self.delivered = False
         self.closed = False
         self.fill_timeouts = []
+        self.consent_waits = 0
+        self.consent_wait_cancelled = False
+        self.video = None
+        self.video_path = None
 
     async def new_context(self, **kwargs):
+        if "record_video_dir" in kwargs:
+            self.video_path = Path(kwargs["record_video_dir"]) / "test.webm"
+            self.video_path.write_bytes(b"synthetic-video")
+            self.video = Video(self.video_path)
         return self
 
     async def new_page(self):
@@ -103,6 +156,17 @@ class Browser:
         return None
 
     async def wait_for_selector(self, *args, **kwargs):
+        if "cvs_from" in args[0]:
+            self.consent_waits += 1
+            if self.mode == "late-consent":
+                await asyncio.sleep(0.02)
+            elif self.mode in {"code-before-consent", "missing"}:
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    if self.mode == "code-before-consent":
+                        self.consent_wait_cancelled = True
+                    raise
         return None
 
     def locator(self, selector):
@@ -123,8 +187,10 @@ class Browser:
 
     async def click(self, selector, **kwargs):
         if "cvs_from" not in selector:
+            if self.mode == "code-before-consent" and "gigya-login-form" in selector:
+                await self.deliver()
             return None
-        if self.mode == "early":
+        if self.mode in {"early", "late-consent"}:
             await self.deliver()
         elif self.mode == "delayed":
             async def later():
@@ -135,7 +201,7 @@ class Browser:
         return None
 
     async def close(self):
-        if self.mode in {"early", "delayed"}:
+        if self.mode in {"early", "delayed", "late-consent", "code-before-consent"}:
             assert self.delivered
         self.closed = True
 
@@ -184,10 +250,42 @@ class OAuthCodeWaitTests(unittest.IsolatedAsyncioTestCase):
     async def test_delayed_callback_keeps_context_open(self):
         self.assertEqual(await self.run_case("delayed"), (200, "synthetic-code"))
 
+    async def test_delayed_consent_form_is_waited_for(self):
+        self.assertEqual(await self.run_case("late-consent"), (200, "synthetic-code"))
+
+    async def test_code_callback_skips_optional_consent_wait(self):
+        browser = Browser("code-before-consent")
+        result = await load_fetch(browser)(Request())
+        self.assertEqual(result, (200, "synthetic-code"))
+        self.assertEqual(browser.consent_waits, 0)
+        self.assertFalse(browser.consent_wait_cancelled)
+        self.assertTrue(browser.closed)
+
     async def test_missing_callback_times_out_and_closes_context(self):
         result = await self.run_case("missing")
         self.assertEqual(result[0], 400)
         self.assertIn("TimeoutError", result[1])
+
+    async def test_opt_in_manual_failure_returns_and_cleans_up_video(self):
+        browser = Browser("missing")
+        result = await load_fetch(browser)(Request(record_video=True, allow_video=True))
+        self.assertEqual(result, ("video", b"synthetic-video", "TimeoutError"))
+        self.assertTrue(browser.closed)
+        self.assertFalse(browser.video_path.exists())
+
+    async def test_video_recording_is_not_enabled_for_regular_auth_requests(self):
+        browser = Browser("missing")
+        result = await load_fetch(browser)(Request(record_video=True))
+        self.assertEqual(result[0], 400)
+        self.assertIsNone(browser.video_path)
+
+    async def test_failure_video_response_is_downloadable_webm(self):
+        response = load_video_http_response()(b"synthetic-video", "TimeoutError", "test")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.media_type, "video/webm")
+        self.assertEqual(response.body, b"synthetic-video")
+        self.assertEqual(response.headers["content-disposition"], 'attachment; filename="stellantis-auth-failure.webm"')
+        self.assertEqual(response.headers["x-worker-error"], "TimeoutError")
 
     async def test_stalled_input_action_has_a_bounded_timeout(self):
         browser = Browser("fill-timeout")
