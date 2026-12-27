@@ -30,7 +30,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Installazione browser Playwright
-RUN playwright install chromium
+RUN playwright install --only-shell chromium
 
 COPY main.py .
 COPY manual.html .
