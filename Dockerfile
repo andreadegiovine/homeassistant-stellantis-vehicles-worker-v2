@@ -2,6 +2,7 @@ FROM python:3.11-slim
 
 # Evita prompt interattivi
 ENV DEBIAN_FRONTEND=noninteractive
+ENV PYTHONUNBUFFERED=1
 
 # Dipendenze di sistema per Chromium
 RUN apt-get update && apt-get install -y \
@@ -29,9 +30,11 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Installazione browser Playwright
-RUN playwright install chromium
+RUN playwright install --only-shell chromium
 
 COPY main.py .
+COPY manual.html .
+COPY manual-brands.json .
 
 EXPOSE 3000
 
