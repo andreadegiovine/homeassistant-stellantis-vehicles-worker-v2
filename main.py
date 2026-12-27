@@ -1,11 +1,12 @@
 import time
 import asyncio
+import json
 import os
 import re
 import tempfile
 from pathlib import Path
-from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from playwright.async_api import async_playwright
 from urllib.parse import parse_qs, quote, urlparse
 import uuid
@@ -36,6 +37,8 @@ browser_process_id = None
 process_starts = {}
 browser_start = None
 context_starts = {}
+manual_progress_channels = {}
+manual_progress_processes = {}
 
 ok_count = 0
 ko_count = 0
@@ -78,6 +81,15 @@ async def manual_brand_options():
 def log_process(message, process_id, force=False):
     if force:
         print(f"[{process_id}] {message}", flush=True)
+        channel = manual_progress_processes.get(process_id)
+        if channel is not None:
+            try:
+                channel.put_nowait({
+                    "type": "log",
+                    "message": f"[{process_id}] {message}",
+                })
+            except asyncio.QueueFull:
+                pass
 
 def log_start_process(process_id):
     process_starts[process_id] = time.perf_counter()
@@ -89,6 +101,13 @@ def log_end_process(process_id):
         log_process(f"Process end: {time.perf_counter() - started:.2f}s", process_id, True)
         log_process(f"Totals OK: {ok_count}", process_id, True)
         log_process(f"Totals KO: {ko_count}", process_id, True)
+        channel = manual_progress_processes.get(process_id)
+        if channel is not None:
+            try:
+                channel.put_nowait({"type": "done"})
+            except asyncio.QueueFull:
+                channel.get_nowait()
+                channel.put_nowait({"type": "done"})
 
 def log_start_browser():
     global browser_process_id, browser_start
@@ -254,6 +273,11 @@ def http_response(message, process_id, status=400):
 @app.post("/")
 async def fetch(request: Request):
     process_id = uuid.uuid4().hex[:8]
+
+    progress_id = getattr(getattr(request, "state", None), "progress_id", None)
+    progress_channel = manual_progress_channels.get(progress_id)
+    if progress_channel is not None:
+        manual_progress_processes[process_id] = progress_channel
 
     log_start_process(process_id)
     request_path = getattr(getattr(request, "url", None), "path", "/")
@@ -672,13 +696,61 @@ async def fetch(request: Request):
 
         return http_response(detail or type(e).__name__, process_id)
     finally:
+        manual_progress_processes.pop(process_id, None)
         if video_temp_dir is not None:
             video_temp_dir.cleanup()
 
 @app.post("/manual/test")
 async def manual_auth_test(request: Request):
     request.state.allow_video = True
+    progress_id = request.headers.get("X-Manual-Progress-ID")
+    if progress_id:
+        try:
+            parsed_id = uuid.UUID(progress_id)
+        except (AttributeError, TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="Invalid progress stream ID") from None
+        if parsed_id.version != 4 or str(parsed_id) != progress_id.lower():
+            raise HTTPException(status_code=400, detail="Invalid progress stream ID")
+        request.state.progress_id = str(parsed_id)
     return await fetch(request)
+
+@app.get("/manual/events/{progress_id}")
+async def manual_progress_events(progress_id: str, request: Request):
+    try:
+        parsed_id = uuid.UUID(progress_id)
+    except (AttributeError, TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Invalid progress stream ID") from None
+    if parsed_id.version != 4 or str(parsed_id) != progress_id.lower():
+        raise HTTPException(status_code=400, detail="Invalid progress stream ID")
+
+    stream_id = str(parsed_id)
+    channel = asyncio.Queue(maxsize=256)
+    manual_progress_channels[stream_id] = channel
+
+    async def stream_events():
+        try:
+            yield 'data: {"type":"ready"}\n\n'
+            while not await request.is_disconnected():
+                try:
+                    event = await asyncio.wait_for(channel.get(), timeout=15)
+                except asyncio.TimeoutError:
+                    yield ": keep-alive\n\n"
+                    continue
+                yield f"data: {json.dumps(event, separators=(',', ':'))}\n\n"
+                if event.get("type") == "done":
+                    break
+        finally:
+            if manual_progress_channels.get(stream_id) is channel:
+                manual_progress_channels.pop(stream_id, None)
+
+    return StreamingResponse(
+        stream_events(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-store",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 @app.get("/")
 @app.get("/health")

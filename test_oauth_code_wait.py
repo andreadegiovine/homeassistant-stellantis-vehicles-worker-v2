@@ -1,5 +1,6 @@
 import ast
 import asyncio
+import json
 from pathlib import Path
 import tempfile
 import time
@@ -9,7 +10,54 @@ from urllib.parse import parse_qs, urlparse
 from types import SimpleNamespace
 
 
-def load_fetch(browser):
+def load_progress_logging(progress_processes):
+    tree = ast.parse(Path(__file__).with_name("main.py").read_text())
+    names = {"log_process", "log_start_process", "log_end_process"}
+    functions = [
+        node for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in names
+    ]
+    namespace = {
+        "asyncio": asyncio,
+        "time": time,
+        "manual_progress_processes": progress_processes,
+        "process_starts": {},
+        "ok_count": 0,
+        "ko_count": 0,
+        "print": lambda *args, **kwargs: None,
+    }
+    exec(
+        compile(ast.Module(body=functions, type_ignores=[]), "progress_logging", "exec"),
+        namespace,
+    )
+    return namespace
+
+
+def load_manual_progress_events():
+    tree = ast.parse(Path(__file__).with_name("main.py").read_text())
+    endpoint = next(
+        node for node in tree.body
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "manual_progress_events"
+    )
+    endpoint.decorator_list = []
+    channels = {}
+    namespace = {
+        "asyncio": asyncio,
+        "json": json,
+        "uuid": uuid,
+        "Request": object,
+        "HTTPException": Exception,
+        "StreamingResponse": TestStreamingResponse,
+        "manual_progress_channels": channels,
+    }
+    exec(
+        compile(ast.Module(body=[endpoint], type_ignores=[]), "manual_progress_events", "exec"),
+        namespace,
+    )
+    return namespace["manual_progress_events"], channels
+
+
+def load_fetch(browser, progress_channel=None):
     tree = ast.parse(Path(__file__).with_name("main.py").read_text())
     fetch = next(
         node for node in tree.body
@@ -21,8 +69,21 @@ def load_fetch(browser):
     async def trace_step(stage, operation, process_id):
         return await operation
 
-    def log_process(*args):
-        return None
+    progress_processes = {}
+    progress_channels = (
+        {"test-progress": progress_channel} if progress_channel is not None else {}
+    )
+    logging = load_progress_logging(progress_processes)
+
+    def http_response(message, process_id, status=400):
+        logging["log_process"](f"HTTP response status={status}", process_id, True)
+        logging["log_end_process"](process_id)
+        return status, message
+
+    def video_http_response(content, error, process_id):
+        logging["log_process"]("HTTP response status=400 with failure recording", process_id, True)
+        logging["log_end_process"](process_id)
+        return "video", content, error
 
     namespace = {
         "asyncio": asyncio,
@@ -35,16 +96,18 @@ def load_fetch(browser):
         "quote": lambda value, safe="": value,
         "browser": browser,
         "browser_lock": asyncio.Lock(),
+        "manual_progress_channels": progress_channels,
+        "manual_progress_processes": progress_processes,
         "DEFAULT_TIMEOUT_PAGE": 50000,
         "DEFAULT_TIMEOUT_INPUT": 90000,
         "trace_step": trace_step,
-        "log_process": log_process,
-        "log_start_process": log_process,
-        "log_start_context": log_process,
-        "log_end_context": log_process,
-        "log_end_process": log_process,
-        "http_response": lambda message, process_id, status=400: (status, message),
-        "video_http_response": lambda content, error, process_id: ("video", content, error),
+        "log_process": logging["log_process"],
+        "log_start_process": logging["log_start_process"],
+        "log_start_context": lambda *args: None,
+        "log_end_context": lambda *args: None,
+        "log_end_process": logging["log_end_process"],
+        "http_response": http_response,
+        "video_http_response": video_http_response,
         "safe_url": lambda url: url,
         "safe_error_message": lambda error: str(error),
         "is_login_url": lambda url: url.startswith("https://idpcvs.peugeot.com/"),
@@ -133,10 +196,26 @@ class TestResponse:
         self.headers["content-type"] = media_type
 
 
+class TestStreamingResponse:
+    def __init__(self, content, media_type, headers):
+        self.content = content
+        self.media_type = media_type
+        self.headers = headers
+
+
 class Request:
-    def __init__(self, record_video=False, allow_video=False, timeout_input=None):
+    def __init__(
+        self,
+        record_video=False,
+        allow_video=False,
+        timeout_input=None,
+        progress_id=None,
+    ):
         self.record_video = record_video
-        self.state = SimpleNamespace(allow_video=allow_video)
+        self.state = SimpleNamespace(
+            allow_video=allow_video,
+            progress_id=progress_id,
+        )
         self.timeout_input = timeout_input
 
     async def json(self):
@@ -308,6 +387,46 @@ class OAuthCodeWaitTests(unittest.IsolatedAsyncioTestCase):
         result = await load_fetch(browser)(Request())
         self.assertEqual(result, (200, "synthetic-code"))
         self.assertEqual(browser.login_selector_timeouts, [90000, 90000])
+
+    async def test_manual_progress_streams_logs_and_completion(self):
+        queue = asyncio.Queue()
+        browser = Browser("early")
+        result = await load_fetch(browser, queue)(Request(progress_id="test-progress"))
+        events = []
+        while not queue.empty():
+            events.append(queue.get_nowait())
+
+        self.assertEqual(result, (200, "synthetic-code"))
+        log_messages = [event["message"] for event in events if event["type"] == "log"]
+        self.assertTrue(any("Process start" in message for message in log_messages))
+        self.assertTrue(any("HTTP response status=200" in message for message in log_messages))
+        self.assertEqual(events[-1], {"type": "done"})
+
+    async def test_manual_progress_endpoint_streams_and_cleans_up(self):
+        endpoint, channels = load_manual_progress_events()
+        progress_id = str(uuid.uuid4())
+
+        class ConnectedRequest:
+            async def is_disconnected(self):
+                return False
+
+        response = await endpoint(progress_id, ConnectedRequest())
+        channel = channels[progress_id]
+        iterator = response.content
+        self.assertEqual(await iterator.__anext__(), 'data: {"type":"ready"}\n\n')
+
+        channel.put_nowait({"type": "log", "message": "step started"})
+        self.assertEqual(
+            await iterator.__anext__(),
+            'data: {"type":"log","message":"step started"}\n\n',
+        )
+        channel.put_nowait({"type": "done"})
+        self.assertEqual(
+            await iterator.__anext__(),
+            'data: {"type":"done"}\n\n',
+        )
+        await iterator.aclose()
+        self.assertNotIn(progress_id, channels)
 
     async def test_delayed_callback_keeps_context_open(self):
         self.assertEqual(await self.run_case("delayed"), (200, "synthetic-code"))
