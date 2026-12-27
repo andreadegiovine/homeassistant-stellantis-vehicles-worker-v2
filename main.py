@@ -34,6 +34,7 @@ DEFAULT_TIMEOUT_PAGE = configured_timeout("TIMEOUT_PAGE", 50000)
 DEFAULT_TIMEOUT_INPUT = configured_timeout("TIMEOUT_INPUT", 90000)
 FAILED_CONTEXT_CLOSE_TIMEOUT = 15
 BROWSER_SHUTDOWN_TIMEOUT = 5
+BROWSER_START_TIMEOUT = 30
 
 browser_process_id = None
 process_starts = {}
@@ -238,7 +239,7 @@ async def restart_browser(process_id):
                 True,
             )
 
-    await start_browser()
+    await asyncio.wait_for(start_browser(), timeout=BROWSER_START_TIMEOUT)
 
 def video_http_response(content, error, process_id):
     global ko_count
