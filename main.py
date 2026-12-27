@@ -1,19 +1,41 @@
 import time
 import asyncio
+import os
+import re
+from pathlib import Path
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from playwright.async_api import async_playwright
 from urllib.parse import parse_qs, urlparse
 import uuid
 
 app = FastAPI()
 
-browser_process_id = None
-process_start = None
-browser_start = None
-context_start = None
+ALLOWED_LOGIN_HOSTS = {
+    "idpcvs.peugeot.com",
+    "idpcvs.citroen.com",
+    "idpcvs.driveds.com",
+    "idpcvs.opel.com",
+    "idpcvs.vauxhall.co.uk",
+}
 
-force_debug = False
+def configured_timeout(name, default):
+    try:
+        timeout = int(os.environ.get(name, default))
+    except ValueError:
+        raise ValueError(f"{name} must be an integer number of milliseconds") from None
+    if timeout <= 0:
+        raise ValueError(f"{name} must be greater than zero")
+    return timeout
+
+DEFAULT_TIMEOUT_PAGE = configured_timeout("TIMEOUT_PAGE", 50000)
+DEFAULT_TIMEOUT_INPUT = configured_timeout("TIMEOUT_INPUT", 50000)
+
+browser_process_id = None
+process_starts = {}
+browser_start = None
+context_starts = {}
+
 ok_count = 0
 ko_count = 0
 
@@ -21,20 +43,38 @@ playwright = None
 browser = None
 browser_lock = asyncio.Lock()
 
-def log_process(message, process_id, force=None):
-    if force is None:
-        force = force_debug
+@app.get("/manual")
+async def manual_test_page():
+    return FileResponse(
+        Path(__file__).with_name("manual.html"),
+        media_type="text/html",
+        headers={
+            "Cache-Control": "no-store",
+            "Content-Security-Policy": (
+                "default-src 'none'; style-src 'unsafe-inline'; "
+                "script-src 'unsafe-inline'; connect-src 'self'; "
+                "form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+            ),
+            "Pragma": "no-cache",
+            "Referrer-Policy": "no-referrer",
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "DENY",
+            "X-Robots-Tag": "noindex, nofollow",
+        },
+    )
+
+def log_process(message, process_id, force=False):
     if force:
         print(f"[{process_id}] {message}", flush=True)
 
 def log_start_process(process_id):
-    global process_start
-    process_start = time.perf_counter()
+    process_starts[process_id] = time.perf_counter()
     log_process("Process start", process_id, True)
 
 def log_end_process(process_id):
-    if process_start:
-        log_process(f"Process end: {time.perf_counter() - process_start:.2f}s", process_id, True)
+    started = process_starts.pop(process_id, None)
+    if started is not None:
+        log_process(f"Process end: {time.perf_counter() - started:.2f}s", process_id, True)
         log_process(f"Totals OK: {ok_count}", process_id, True)
         log_process(f"Totals KO: {ko_count}", process_id, True)
 
@@ -49,14 +89,69 @@ def log_end_browser():
     if browser_start:
         log_process(f"Browser end: {time.perf_counter() - browser_start:.2f}s", browser_process_id, True)
 
-def log_start_context(process_id):
-    global context_start
-    context_start = time.perf_counter()
-    log_process("Context start", process_id)
+def log_start_context(process_id, debug=False):
+    context_starts[process_id] = time.perf_counter()
+    log_process("Context start", process_id, debug)
 
-def log_end_context(process_id):
-    if context_start:
-        log_process(f"Context end: {time.perf_counter() - context_start:.2f}s", process_id)
+def log_end_context(process_id, debug=False):
+    started = context_starts.pop(process_id, None)
+    if started is not None:
+        log_process(f"Context end: {time.perf_counter() - started:.2f}s", process_id, debug)
+
+def safe_url(url):
+    try:
+        parsed = urlparse(url)
+        if parsed.hostname:
+            host = parsed.hostname
+            if parsed.port:
+                host = f"{host}:{parsed.port}"
+            return f"{parsed.scheme}://{host}{parsed.path}"
+        if parsed.scheme:
+            return f"{parsed.scheme}:{parsed.path}"
+    except (TypeError, ValueError):
+        pass
+    return "<invalid-url>"
+
+def is_login_url(url):
+    try:
+        parsed = urlparse(url)
+        return (
+            parsed.scheme == "https"
+            and parsed.hostname in ALLOWED_LOGIN_HOSTS
+            and parsed.port in (None, 443)
+            and parsed.username is None
+            and parsed.password is None
+        )
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+def safe_error_message(error):
+    message = str(error)
+    return re.sub(
+        r"""(?i)\b(?:https?|mym)://[^\s"'<>]+""",
+        lambda match: safe_url(match.group(0).rstrip(".,;)")),
+        message,
+    )
+
+async def trace_step(stage, operation, process_id):
+    started = time.perf_counter()
+    log_process(f"Step started: {stage}", process_id, True)
+    try:
+        result = await operation
+    except Exception as error:
+        log_process(
+            f"Step failed: {stage} elapsed={time.perf_counter() - started:.2f}s "
+            f"type={type(error).__name__}",
+            process_id,
+            True,
+        )
+        raise
+    log_process(
+        f"Step completed: {stage} elapsed={time.perf_counter() - started:.2f}s",
+        process_id,
+        True,
+    )
+    return result
 
 async def start_browser():
     global playwright, browser
@@ -82,6 +177,12 @@ async def start_browser():
 
 @app.on_event("startup")
 async def startup():
+    for name, value in (
+        ("TIMEOUT_PAGE", DEFAULT_TIMEOUT_PAGE),
+        ("TIMEOUT_INPUT", DEFAULT_TIMEOUT_INPUT),
+    ):
+        if name in os.environ:
+            log_process(f"Timeout configured from environment: {name}={value}ms", "startup", True)
     async with browser_lock:
         await start_browser()
 
@@ -105,6 +206,7 @@ def http_response(message, process_id, status=400):
         body = {"message": f"{message} [{process_id}]", "code": status}
         log_process(f"Response: {message}", process_id, True)
 
+    log_process(f"HTTP response status={status}", process_id, True)
     log_end_process(process_id)
 
     return JSONResponse(
@@ -119,39 +221,57 @@ def http_response(message, process_id, status=400):
 
 @app.post("/")
 async def fetch(request: Request):
-    global force_debug
-
     process_id = uuid.uuid4().hex[:8]
 
     log_start_process(process_id)
+    log_process("HTTP request received method=POST path=/", process_id, True)
     context = None
     captured_code = None
     code_captured = asyncio.Event()
+    step = "parse request"
+    debug = False
 
     try:
-        payload = await request.json()
+        payload = await trace_step(step, request.json(), process_id)
         url = payload.get("url")
         email = payload.get("email")
         password = payload.get("password")
-        timeout_page = payload.get("timeout_page", 50000)
-        timeout_input = payload.get("timeout_input", 50000)
-        force_debug = payload.get("debug", False)
+        timeout_page = payload.get("timeout_page", DEFAULT_TIMEOUT_PAGE)
+        timeout_input = payload.get("timeout_input", DEFAULT_TIMEOUT_INPUT)
+        debug = bool(payload.get("debug", False))
+        log_process(
+            f"Auth timeouts page_ms={timeout_page} input_ms={timeout_input}",
+            process_id,
+            True,
+        )
 
         if not url or not email or not password:
             return http_response("Missing required params", process_id)
 
-        async with browser_lock:
-            log_start_context(process_id)
+        if not is_login_url(url):
+            log_process(f"Rejected login URL: {safe_url(url)}", process_id, True)
+            return http_response("URL not allowed", process_id)
 
-            context = await browser.new_context(
+        step = "create browser context"
+        lock_started = time.perf_counter()
+        log_process("Waiting for browser lock", process_id, True)
+        async with browser_lock:
+            log_process(
+                f"Browser lock acquired elapsed={time.perf_counter() - lock_started:.2f}s",
+                process_id,
+                True,
+            )
+            log_start_context(process_id, debug)
+
+            context = await trace_step(step, browser.new_context(
                 user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
                 viewport={"width": 1280, "height": 720},
                 java_script_enabled=True,
                 bypass_csp=True,
-                ignore_https_errors=True,
-            )
+            ), process_id)
 
-            page = await context.new_page()
+            step = "create page"
+            page = await trace_step(step, context.new_page(), process_id)
 
             #await page.route("**/*", lambda route, request: (
                 #route.abort()
@@ -171,20 +291,56 @@ async def fetch(request: Request):
 
             async def on_request_failed(req):
                 nonlocal captured_code
+                if req.resource_type in {"document", "xhr", "fetch"} or req.url.startswith("mym"):
+                    log_process(
+                        f"Browser request failed type={req.resource_type} method={req.method} "
+                        f"url={safe_url(req.url)} failure={req.failure or 'unknown'}",
+                        process_id,
+                        True,
+                    )
                 if req.url.startswith("mym"):
                     try:
                         code = parse_qs(urlparse(req.url).query).get("code", [None])[0]
                         if code:
                             captured_code = code
                             code_captured.set()
-                            log_process("Code captured!", process_id)
+                            log_process("OAuth code captured (value redacted)", process_id, True)
                     except Exception as e:
-                        log_process(f"URL parse error: {e}", process_id)
+                        log_process(
+                            f"OAuth callback parse error: {type(e).__name__}: {safe_error_message(e)}",
+                            process_id,
+                            True,
+                        )
+
+            def on_response(response):
+                request = response.request
+                if response.status >= 400 and request.resource_type in {"document", "xhr", "fetch"}:
+                    log_process(
+                        f"Browser HTTP error status={response.status} type={request.resource_type} "
+                        f"method={request.method} url={safe_url(response.url)}",
+                        process_id,
+                        True,
+                    )
+
+            def on_request(req):
+                if req.is_navigation_request() and req.frame == page.main_frame:
+                    log_process(
+                        f"Browser navigation method={req.method} url={safe_url(req.url)}",
+                        process_id,
+                        True,
+                    )
 
             page.on("requestfailed", on_request_failed)
+            page.on("response", on_response)
+            page.on("request", on_request)
 
-            log_process(f"Navigating to login: {url}", process_id)
-            await page.goto(url, wait_until="domcontentloaded", timeout=timeout_page)
+            step = "navigate to login page"
+            log_process(f"Navigating to login: {safe_url(url)}", process_id, debug)
+            await trace_step(
+                step,
+                page.goto(url, wait_until="domcontentloaded", timeout=timeout_page),
+                process_id,
+            )
 
             SELECTORS = {
                 "email": '#gigya-login-form input[name="username"]',
@@ -193,19 +349,47 @@ async def fetch(request: Request):
                 "authorize": '#cvs_from input[type="submit"]',
             }
 
-            log_process("Waiting for login form...", process_id)
-            await page.wait_for_selector(SELECTORS["email"], timeout=timeout_input)
-            await page.wait_for_selector(SELECTORS["password"], timeout=timeout_input)
+            step = "wait for login form"
+            log_process("Waiting for login form...", process_id, debug)
+            await trace_step(
+                "wait for email field",
+                page.wait_for_selector(SELECTORS["email"], timeout=timeout_input),
+                process_id,
+            )
+            await trace_step(
+                "wait for password field",
+                page.wait_for_selector(SELECTORS["password"], timeout=timeout_input),
+                process_id,
+            )
 
-            log_process("Filling credentials...", process_id)
-            await page.type(SELECTORS["email"], email, delay=50)
-            await page.type(SELECTORS["password"], password, delay=50)
+            step = "fill credentials"
+            log_process("Filling credentials...", process_id, debug)
+            await trace_step(
+                "fill email field",
+                page.type(SELECTORS["email"], email, delay=50),
+                process_id,
+            )
+            await trace_step(
+                "fill password field",
+                page.type(SELECTORS["password"], password, delay=50),
+                process_id,
+            )
 
-            log_process("Submitting login form...", process_id)
-            await page.click(SELECTORS["submit"])
+            step = "submit login form"
+            log_process("Submitting login form...", process_id, debug)
+            await trace_step(
+                step,
+                page.click(SELECTORS["submit"]),
+                process_id,
+            )
 
-            log_process("Waiting for redirects...", process_id)
-            await page.wait_for_load_state("domcontentloaded", timeout=timeout_page)
+            step = "wait for login redirect"
+            log_process("Waiting for redirects...", process_id, debug)
+            await trace_step(
+                step,
+                page.wait_for_load_state("domcontentloaded", timeout=timeout_page),
+                process_id,
+            )
 
             # The consent screen is optional: if the account already granted
             # consent (e.g. on a repeat login), Stellantis redirects straight
@@ -213,21 +397,37 @@ async def fetch(request: Request):
             # it doesn't show up, fall through to waiting for the code
             # capture instead of hanging for the full timeout_input.
             try:
-                log_process("Waiting for confirm form...", process_id)
-                await page.wait_for_selector(SELECTORS["authorize"], timeout=8000)
-                log_process("Submitting confirm form...", process_id)
-                await page.click(SELECTORS["authorize"])
-            except Exception:
-                log_process("No confirm form appeared, continuing...", process_id)
+                step = "wait for consent form"
+                log_process("Waiting for confirm form...", process_id, debug)
+                await trace_step(
+                    step,
+                    page.wait_for_selector(SELECTORS["authorize"], timeout=8000),
+                    process_id,
+                )
+                step = "submit consent form"
+                log_process("Submitting confirm form...", process_id, debug)
+                await trace_step(
+                    step,
+                    page.click(SELECTORS["authorize"]),
+                    process_id,
+                )
+            except Exception as e:
+                log_process(
+                    f"Consent form unavailable type={type(e).__name__}; continuing to code capture",
+                    process_id,
+                    debug,
+                )
 
-            log_process("Waiting for code capture...", process_id)
-            await asyncio.wait_for(
-                code_captured.wait(),
-                timeout=timeout_page / 1000
+            step = "wait for OAuth code"
+            log_process("Waiting for code capture...", process_id, debug)
+            await trace_step(
+                step,
+                asyncio.wait_for(code_captured.wait(), timeout=timeout_page / 1000),
+                process_id,
             )
 
-            await context.close()
-            log_end_context(process_id)
+            await trace_step("close browser context", context.close(), process_id)
+            log_end_context(process_id, debug)
 
             if captured_code:
                 return http_response(captured_code, process_id, 200)
@@ -235,15 +435,21 @@ async def fetch(request: Request):
             return http_response("Code not found", process_id)
 
     except Exception as e:
-        log_process(f"Error: {e}", process_id, True)
+        detail = safe_error_message(e)
+        log_process(
+            f"Error at step={step} type={type(e).__name__}"
+            + (f" detail={detail}" if detail else ""),
+            process_id,
+            True,
+        )
         if context:
             await context.close()
-            log_end_context(process_id)
+            log_end_context(process_id, debug)
 
         if captured_code:
             return http_response(captured_code, process_id, 200)
 
-        return http_response(str(e), process_id)
+        return http_response(detail or type(e).__name__, process_id)
 
 @app.get("/")
 @app.get("/health")
@@ -253,6 +459,7 @@ async def healthcheck():
     process_id = uuid.uuid4().hex[:8]
 
     log_start_process(process_id)
+    log_process("HTTP request received method=GET path=/health", process_id, True)
 
     async with browser_lock:
         log_process("Check browser", process_id,True)
