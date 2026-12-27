@@ -170,6 +170,18 @@ class Browser:
         self.consent_wait_cancelled = False
         self.video = None
         self.video_path = None
+        self.frames = [self]
+        self.diagnostic_calls = 0
+        self.diagnostic_fields = [{
+            "id": "login-email",
+            "name": "email",
+            "type": "email",
+            "placeholder": "Email",
+            "autocomplete": "username",
+            "visible": True,
+            "disabled": False,
+            "readOnly": False,
+        }]
 
     async def new_context(self, **kwargs):
         if "record_video_dir" in kwargs:
@@ -188,6 +200,8 @@ class Browser:
         return None
 
     async def wait_for_selector(self, *args, **kwargs):
+        if self.mode == "login-selector-timeout" and "username" in args[0]:
+            raise TimeoutError("synthetic email selector timeout")
         if "cvs_from" in args[0]:
             self.consent_waits += 1
             if self.mode == "late-consent":
@@ -249,6 +263,10 @@ class Locator:
 
     async def count(self):
         return 1
+
+    async def evaluate_all(self, script):
+        self.browser.diagnostic_calls += 1
+        return self.browser.diagnostic_fields
 
     async def evaluate(self, script):
         return {
@@ -325,6 +343,14 @@ class OAuthCodeWaitTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result[0], 400)
         self.assertIn("synthetic action timeout", result[1])
         self.assertEqual(browser.fill_timeouts, [10000])
+        self.assertTrue(browser.closed)
+
+    async def test_login_selector_timeout_collects_value_free_input_diagnostics(self):
+        browser = Browser("login-selector-timeout")
+        result = await load_fetch(browser)(Request())
+        self.assertEqual(result[0], 400)
+        self.assertIn("synthetic email selector timeout", result[1])
+        self.assertEqual(browser.diagnostic_calls, 1)
         self.assertTrue(browser.closed)
 
     async def test_previous_callback_does_not_unblock_next_request(self):

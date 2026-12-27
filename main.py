@@ -431,18 +431,58 @@ async def fetch(request: Request):
                 )
                 return locator
 
+            async def diagnose_login_fields():
+                field_script = """elements => elements.map(element => {
+                    const style = getComputedStyle(element);
+                    return {
+                        id: element.id || null,
+                        name: element.getAttribute("name"),
+                        type: element.getAttribute("type") || "text",
+                        placeholder: element.getAttribute("placeholder"),
+                        autocomplete: element.getAttribute("autocomplete"),
+                        visible: element.getClientRects().length > 0 &&
+                            style.visibility !== "hidden" && style.display !== "none",
+                        disabled: Boolean(element.disabled),
+                        readOnly: Boolean(element.readOnly)
+                    };
+                })"""
+                for index, frame in enumerate(page.frames[:5]):
+                    try:
+                        fields = await asyncio.wait_for(
+                            frame.locator("input").evaluate_all(field_script),
+                            timeout=1000,
+                        )
+                    except Exception as diagnostic_error:
+                        log_process(
+                            f"Login DOM diagnostic failed frame={index} "
+                            f"type={type(diagnostic_error).__name__}",
+                            process_id,
+                            True,
+                        )
+                        continue
+                    visible_fields = [field for field in fields if field["visible"]][:20]
+                    log_process(
+                        f"Login DOM diagnostic frame={index} url={safe_url(frame.url)} "
+                        f"visible_inputs={visible_fields}",
+                        process_id,
+                        True,
+                    )
+
+            async def wait_for_login_field(stage, selector):
+                try:
+                    return await trace_step(
+                        stage,
+                        page.wait_for_selector(selector, timeout=timeout_input),
+                        process_id,
+                    )
+                except Exception:
+                    await diagnose_login_fields()
+                    raise
+
             step = "wait for login form"
             log_process("Waiting for login form...", process_id, debug)
-            await trace_step(
-                "wait for email field",
-                page.wait_for_selector(SELECTORS["email"], timeout=timeout_input),
-                process_id,
-            )
-            await trace_step(
-                "wait for password field",
-                page.wait_for_selector(SELECTORS["password"], timeout=timeout_input),
-                process_id,
-            )
+            await wait_for_login_field("wait for email field", SELECTORS["email"])
+            await wait_for_login_field("wait for password field", SELECTORS["password"])
 
             step = "fill credentials"
             log_process("Filling credentials...", process_id, debug)
@@ -585,7 +625,19 @@ async def fetch(request: Request):
             True,
         )
         if context:
-            await context.close()
+            try:
+                await trace_step(
+                    "close browser context after failure",
+                    context.close(),
+                    process_id,
+                )
+            except Exception as close_error:
+                log_process(
+                    f"Failure cleanup context close failed type={type(close_error).__name__}: "
+                    f"{safe_error_message(close_error)}",
+                    process_id,
+                    True,
+                )
             log_end_context(process_id, debug)
 
         if captured_code:
@@ -593,10 +645,21 @@ async def fetch(request: Request):
 
         if record_video and page is not None and page.video is not None:
             try:
-                video_path = await page.video.path()
+                video_path = await trace_step(
+                    "finalize failure recording",
+                    page.video.path(),
+                    process_id,
+                )
+                video_read_started = time.perf_counter()
                 video_content = Path(video_path).read_bytes()
                 if not video_content:
                     raise ValueError("recorded video is empty")
+                log_process(
+                    f"Failure recording read elapsed={time.perf_counter() - video_read_started:.2f}s "
+                    f"bytes={len(video_content)}",
+                    process_id,
+                    True,
+                )
             except Exception as video_error:
                 log_process(
                     f"Failure video unavailable type={type(video_error).__name__}: "
