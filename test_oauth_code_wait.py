@@ -88,7 +88,7 @@ class Browser:
         self.task = None
         self.delivered = False
         self.closed = False
-        self.type_timeouts = []
+        self.fill_timeouts = []
 
     async def new_context(self, **kwargs):
         return self
@@ -105,11 +105,8 @@ class Browser:
     async def wait_for_selector(self, *args, **kwargs):
         return None
 
-    async def type(self, *args, **kwargs):
-        self.type_timeouts.append(kwargs["timeout"])
-        if self.mode == "type-timeout" and "username" in args[0]:
-            raise TimeoutError("synthetic action timeout")
-        return None
+    def locator(self, selector):
+        return Locator(self, selector)
 
     async def wait_for_load_state(self, *args, **kwargs):
         return None
@@ -143,6 +140,35 @@ class Browser:
         self.closed = True
 
 
+class Locator:
+    def __init__(self, browser, selector):
+        self.browser = browser
+        self.selector = selector
+
+    @property
+    def first(self):
+        return self
+
+    async def count(self):
+        return 1
+
+    async def evaluate(self, script):
+        return {
+            "tag": "INPUT",
+            "name": "username" if "username" in self.selector else "password",
+            "type": "text" if "username" in self.selector else "password",
+            "visible": True,
+            "disabled": False,
+            "readOnly": False,
+            "ariaDisabled": None,
+        }
+
+    async def fill(self, value, timeout):
+        self.browser.fill_timeouts.append(timeout)
+        if self.browser.mode == "fill-timeout" and "username" in self.selector:
+            raise TimeoutError("synthetic action timeout")
+
+
 class OAuthCodeWaitTests(unittest.IsolatedAsyncioTestCase):
     async def run_case(self, mode):
         browser = Browser(mode)
@@ -164,11 +190,11 @@ class OAuthCodeWaitTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("TimeoutError", result[1])
 
     async def test_stalled_input_action_has_a_bounded_timeout(self):
-        browser = Browser("type-timeout")
+        browser = Browser("fill-timeout")
         result = await load_fetch(browser)(Request())
         self.assertEqual(result[0], 400)
         self.assertIn("synthetic action timeout", result[1])
-        self.assertEqual(browser.type_timeouts, [10000])
+        self.assertEqual(browser.fill_timeouts, [10000])
         self.assertTrue(browser.closed)
 
     async def test_previous_callback_does_not_unblock_next_request(self):
