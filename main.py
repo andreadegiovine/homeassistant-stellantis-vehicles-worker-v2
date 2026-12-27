@@ -32,6 +32,8 @@ def configured_timeout(name, default):
 
 DEFAULT_TIMEOUT_PAGE = configured_timeout("TIMEOUT_PAGE", 50000)
 DEFAULT_TIMEOUT_INPUT = configured_timeout("TIMEOUT_INPUT", 90000)
+FAILED_CONTEXT_CLOSE_TIMEOUT = 15
+BROWSER_SHUTDOWN_TIMEOUT = 5
 
 browser_process_id = None
 process_starts = {}
@@ -205,6 +207,38 @@ async def start_browser():
         ],
     )
     log_start_browser()
+
+async def restart_browser(process_id):
+    global playwright, browser
+
+    old_browser = browser
+    old_playwright = playwright
+    browser = None
+    playwright = None
+
+    if old_browser:
+        try:
+            await asyncio.wait_for(old_browser.close(), timeout=BROWSER_SHUTDOWN_TIMEOUT)
+        except Exception as error:
+            log_process(
+                f"Browser close before restart failed type={type(error).__name__}: "
+                f"{safe_error_message(error)}",
+                process_id,
+                True,
+            )
+
+    if old_playwright:
+        try:
+            await asyncio.wait_for(old_playwright.stop(), timeout=BROWSER_SHUTDOWN_TIMEOUT)
+        except Exception as error:
+            log_process(
+                f"Playwright stop before restart failed type={type(error).__name__}: "
+                f"{safe_error_message(error)}",
+                process_id,
+                True,
+            )
+
+    await start_browser()
 
 def video_http_response(content, error, process_id):
     global ko_count
@@ -422,39 +456,6 @@ async def fetch(request: Request):
                 "authorize": '#cvs_from input[type="submit"]',
             }
 
-            async def inspect_input(field_name, selector):
-                matched = page.locator(selector)
-                count = await matched.count()
-                if count == 0:
-                    log_process(f"Input diagnostic {field_name}: matches=0", process_id, True)
-                    return matched.first
-
-                locator = matched.first
-                state = await locator.evaluate(
-                    """element => {
-                        const style = getComputedStyle(element);
-                        return {
-                            tag: element.tagName,
-                            name: element.getAttribute("name"),
-                            type: element.getAttribute("type"),
-                            visible: element.getClientRects().length > 0 &&
-                                style.visibility !== "hidden" && style.display !== "none",
-                            disabled: Boolean(element.disabled),
-                            readOnly: Boolean(element.readOnly),
-                            ariaDisabled: element.getAttribute("aria-disabled")
-                        };
-                    }"""
-                )
-                log_process(
-                    f"Input diagnostic {field_name}: matches={count} "
-                    f"tag={state['tag']} name={state['name']} type={state['type']} "
-                    f"visible={state['visible']} disabled={state['disabled']} "
-                    f"read_only={state['readOnly']} aria_disabled={state['ariaDisabled']}",
-                    process_id,
-                    True,
-                )
-                return locator
-
             async def diagnose_login_fields():
                 field_script = """elements => elements.map(element => {
                     const style = getComputedStyle(element);
@@ -506,28 +507,19 @@ async def fetch(request: Request):
             step = "wait for login form"
             log_process("Waiting for login form...", process_id, debug)
             await wait_for_login_field("wait for email field", SELECTORS["email"])
-            await wait_for_login_field("wait for password field", SELECTORS["password"])
 
             step = "fill credentials"
             log_process("Filling credentials...", process_id, debug)
-            email_input = await trace_step(
-                "inspect email input",
-                inspect_input("email", SELECTORS["email"]),
-                process_id,
-            )
             await trace_step(
                 "fill email field",
-                email_input.fill(email, timeout=action_timeout),
+                page.locator(SELECTORS["email"]).fill(email, timeout=action_timeout),
                 process_id,
             )
-            password_input = await trace_step(
-                "inspect password input",
-                inspect_input("password", SELECTORS["password"]),
-                process_id,
-            )
+
+            await wait_for_login_field("wait for password field", SELECTORS["password"])
             await trace_step(
                 "fill password field",
-                password_input.fill(password, timeout=action_timeout),
+                page.locator(SELECTORS["password"]).fill(password, timeout=action_timeout),
                 process_id,
             )
 
@@ -652,9 +644,30 @@ async def fetch(request: Request):
             try:
                 await trace_step(
                     "close browser context after failure",
-                    context.close(),
+                    asyncio.wait_for(
+                        context.close(),
+                        timeout=FAILED_CONTEXT_CLOSE_TIMEOUT,
+                    ),
                     process_id,
                 )
+            except asyncio.TimeoutError:
+                log_process(
+                    f"Failure context close timed out after "
+                    f"{FAILED_CONTEXT_CLOSE_TIMEOUT}s; restarting browser",
+                    process_id,
+                    True,
+                )
+                try:
+                    async with browser_lock:
+                        await restart_browser(process_id)
+                except Exception as restart_error:
+                    log_process(
+                        f"Browser restart after context close timeout failed "
+                        f"type={type(restart_error).__name__}: "
+                        f"{safe_error_message(restart_error)}",
+                        process_id,
+                        True,
+                    )
             except Exception as close_error:
                 log_process(
                     f"Failure cleanup context close failed type={type(close_error).__name__}: "
@@ -671,7 +684,10 @@ async def fetch(request: Request):
             try:
                 video_path = await trace_step(
                     "finalize failure recording",
-                    page.video.path(),
+                    asyncio.wait_for(
+                        page.video.path(),
+                        timeout=FAILED_CONTEXT_CLOSE_TIMEOUT,
+                    ),
                     process_id,
                 )
                 video_read_started = time.perf_counter()
