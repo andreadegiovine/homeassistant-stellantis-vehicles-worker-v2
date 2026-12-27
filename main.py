@@ -240,6 +240,7 @@ async def restart_browser(process_id):
             )
 
     await asyncio.wait_for(start_browser(), timeout=BROWSER_START_TIMEOUT)
+    log_process("Browser restart completed", process_id, True)
 
 def video_http_response(content, error, process_id):
     global ko_count
