@@ -2,6 +2,7 @@ import ast
 import asyncio
 import json
 from pathlib import Path
+import re
 import tempfile
 import time
 import unittest
@@ -96,6 +97,7 @@ def load_fetch(browser, progress_channel=None):
         "uuid": uuid,
         "tempfile": tempfile,
         "Path": Path,
+        "re": re,
         "parse_qs": parse_qs,
         "urlparse": urlparse,
         "quote": lambda value, safe="": value,
@@ -219,6 +221,8 @@ class Request:
         allow_video=False,
         timeout_input=None,
         progress_id=None,
+        email="synthetic",
+        password="synthetic",
     ):
         self.record_video = record_video
         self.state = SimpleNamespace(
@@ -226,12 +230,14 @@ class Request:
             progress_id=progress_id,
         )
         self.timeout_input = timeout_input
+        self.email = email
+        self.password = password
 
     async def json(self):
         payload = {
             "url": "https://idpcvs.peugeot.com/test",
-            "email": "synthetic",
-            "password": "synthetic",
+            "email": self.email,
+            "password": self.password,
             "timeout_page": 80,
             "record_video": self.record_video,
         }
@@ -278,6 +284,8 @@ class Browser:
             "disabled": False,
             "readOnly": False,
         }]
+        self.diagnostic_alerts = []
+        self.diagnostic_loaders = []
 
     async def new_context(self, **kwargs):
         if "record_video_dir" in kwargs:
@@ -322,6 +330,9 @@ class Browser:
 
     async def wait_for_load_state(self, *args, **kwargs):
         return None
+
+    async def title(self):
+        return "Synthetic login"
 
     async def deliver(self):
         class CallbackRequest:
@@ -370,7 +381,13 @@ class Locator:
 
     async def evaluate_all(self, script):
         self.browser.diagnostic_calls += 1
-        return self.browser.diagnostic_fields
+        if self.selector == "input":
+            return self.browser.diagnostic_fields
+        if '[role="alert"]' in self.selector:
+            return self.browser.diagnostic_alerts
+        if '[role="progressbar"]' in self.selector:
+            return self.browser.diagnostic_loaders
+        return []
 
     async def evaluate(self, script):
         return {
@@ -519,7 +536,7 @@ class OAuthCodeWaitTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result[0], 400)
         self.assertIn("synthetic action timeout", result[1])
         self.assertEqual(browser.fill_timeouts, [10000])
-        self.assertEqual(browser.diagnostic_calls, 1)
+        self.assertEqual(browser.diagnostic_calls, 3)
         self.assertTrue(browser.closed)
 
     async def test_login_selector_timeout_collects_value_free_input_diagnostics(self):
@@ -527,8 +544,37 @@ class OAuthCodeWaitTests(unittest.IsolatedAsyncioTestCase):
         result = await load_fetch(browser)(Request())
         self.assertEqual(result[0], 400)
         self.assertIn("synthetic email selector timeout", result[1])
-        self.assertEqual(browser.diagnostic_calls, 1)
+        self.assertEqual(browser.diagnostic_calls, 3)
         self.assertTrue(browser.closed)
+
+    async def test_oauth_timeout_logs_provider_alert_without_credentials(self):
+        browser = Browser("missing")
+        browser.diagnostic_alerts = [{
+            "tag": "DIV",
+            "role": "alert",
+            "className": "gigya-error-msg",
+            "errorCode": "invalid_credentials",
+            "text": "Login failed for user@example.test with secret-password",
+        }]
+        logs = asyncio.Queue()
+        request = Request(
+            progress_id="test-progress",
+            email="user@example.test",
+            password="secret-password",
+        )
+        result = await load_fetch(browser, logs)(request)
+
+        self.assertEqual(result[0], 400)
+        messages = []
+        while not logs.empty():
+            event = logs.get_nowait()
+            if event["type"] == "log":
+                messages.append(event["message"])
+        joined_logs = "\n".join(messages)
+        self.assertIn("invalid_credentials", joined_logs)
+        self.assertIn("[redacted]", joined_logs)
+        self.assertNotIn("user@example.test", joined_logs)
+        self.assertNotIn("secret-password", joined_logs)
 
     async def test_previous_callback_does_not_unblock_next_request(self):
         await self.run_case("early")
