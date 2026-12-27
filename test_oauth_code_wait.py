@@ -1,0 +1,147 @@
+import ast
+import asyncio
+from pathlib import Path
+import time
+import unittest
+import uuid
+from urllib.parse import parse_qs, urlparse
+
+
+def load_fetch(browser):
+    tree = ast.parse(Path(__file__).with_name("main.py").read_text())
+    fetch = next(
+        node for node in tree.body
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "fetch"
+    )
+    fetch.decorator_list = []
+    fetch.args.args[0].annotation = None
+
+    async def trace_step(stage, operation, process_id):
+        return await operation
+
+    def log_process(*args):
+        return None
+
+    namespace = {
+        "asyncio": asyncio,
+        "time": time,
+        "uuid": uuid,
+        "parse_qs": parse_qs,
+        "urlparse": urlparse,
+        "browser": browser,
+        "browser_lock": asyncio.Lock(),
+        "DEFAULT_TIMEOUT_PAGE": 50000,
+        "DEFAULT_TIMEOUT_INPUT": 50000,
+        "trace_step": trace_step,
+        "log_process": log_process,
+        "log_start_process": log_process,
+        "log_start_context": log_process,
+        "log_end_context": log_process,
+        "log_end_process": log_process,
+        "http_response": lambda message, process_id, status=400: (status, message),
+        "safe_url": lambda url: url,
+        "safe_error_message": lambda error: str(error),
+        "is_login_url": lambda url: url.startswith("https://idpcvs.peugeot.com/"),
+    }
+    exec(compile(ast.Module(body=[fetch], type_ignores=[]), "worker_route", "exec"), namespace)
+    return namespace["fetch"]
+
+
+class Request:
+    async def json(self):
+        return {
+            "url": "https://idpcvs.peugeot.com/test",
+            "email": "synthetic",
+            "password": "synthetic",
+            "timeout_page": 80,
+            "timeout_input": 80,
+        }
+
+
+class Browser:
+    def __init__(self, mode):
+        self.mode = mode
+        self.callbacks = {}
+        self.task = None
+        self.delivered = False
+        self.closed = False
+
+    async def new_context(self, **kwargs):
+        return self
+
+    async def new_page(self):
+        return self
+
+    def on(self, name, callback):
+        self.callbacks[name] = callback
+
+    async def goto(self, *args, **kwargs):
+        return None
+
+    async def wait_for_selector(self, *args, **kwargs):
+        return None
+
+    async def type(self, *args, **kwargs):
+        return None
+
+    async def wait_for_load_state(self, *args, **kwargs):
+        return None
+
+    async def deliver(self):
+        class CallbackRequest:
+            url = "mymap://oauth2redirect/de?code=synthetic-code"
+            resource_type = "other"
+            method = "GET"
+            failure = "net::ERR_ABORTED"
+
+        await self.callbacks["requestfailed"](CallbackRequest())
+        self.delivered = True
+
+    async def click(self, selector):
+        if "cvs_from" not in selector:
+            return None
+        if self.mode == "early":
+            await self.deliver()
+        elif self.mode == "delayed":
+            async def later():
+                await asyncio.sleep(0.02)
+                await self.deliver()
+
+            self.task = asyncio.create_task(later())
+        return None
+
+    async def close(self):
+        if self.mode != "missing":
+            assert self.delivered
+        self.closed = True
+
+
+class OAuthCodeWaitTests(unittest.IsolatedAsyncioTestCase):
+    async def run_case(self, mode):
+        browser = Browser(mode)
+        result = await load_fetch(browser)(Request())
+        if browser.task:
+            await browser.task
+        self.assertTrue(browser.closed)
+        return result
+
+    async def test_callback_arriving_before_wait_is_not_lost(self):
+        self.assertEqual(await self.run_case("early"), (200, "synthetic-code"))
+
+    async def test_delayed_callback_keeps_context_open(self):
+        self.assertEqual(await self.run_case("delayed"), (200, "synthetic-code"))
+
+    async def test_missing_callback_times_out_and_closes_context(self):
+        result = await self.run_case("missing")
+        self.assertEqual(result[0], 400)
+        self.assertIn("TimeoutError", result[1])
+
+    async def test_previous_callback_does_not_unblock_next_request(self):
+        await self.run_case("early")
+        result = await self.run_case("missing")
+        self.assertEqual(result[0], 400)
+        self.assertIn("TimeoutError", result[1])
+
+
+if __name__ == "__main__":
+    unittest.main()

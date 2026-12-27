@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stellantis OAuth code test</title>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+    body { max-width: 42rem; margin: 2rem auto; padding: 0 1rem; }
+    label { display: block; margin-top: 1rem; font-weight: 600; }
+    input, select { box-sizing: border-box; width: 100%; padding: 0.6rem; margin-top: 0.3rem; }
+    button { margin-top: 1.2rem; padding: 0.65rem 1rem; }
+    .warning { border-left: 4px solid #d89b00; padding-left: 0.8rem; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 1rem; background: #7772; }
+    #code { font-size: 1.2rem; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <h1>Stellantis OAuth code test</h1>
+  <p class="warning">
+    Credentials are sent to this worker over HTTPS and are not saved by this page.
+    Use only on a trusted device. Select the same brand and country/region as your
+    Home Assistant integration; the authorize URL is built from its public configuration.
+  </p>
+
+  <form id="auth-form" autocomplete="off">
+    <label for="brand">Stellantis brand</label>
+    <select id="brand" name="brand" required disabled>
+      <option value="">Loading brands...</option>
+    </select>
+
+    <label for="country">Country or region</label>
+    <select id="country" name="country" required disabled>
+      <option value="">Select a brand first</option>
+    </select>
+
+    <details>
+      <summary>Generated OAuth authorize URL</summary>
+      <pre id="login-url">Select a brand and region.</pre>
+    </details>
+
+    <label for="email">Username or email</label>
+    <input id="email" name="email" type="text" required autocomplete="off"
+           autocapitalize="none" spellcheck="false">
+
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" required autocomplete="new-password">
+
+    <button id="submit" type="submit" disabled>Get OAuth code</button>
+  </form>
+
+  <p id="status" role="status" aria-live="polite"></p>
+  <section id="result" hidden>
+    <h2>OAuth code</h2>
+    <pre id="code"></pre>
+  </section>
+  <section id="response-section" hidden>
+    <h2>Raw worker response</h2>
+    <pre id="response"></pre>
+  </section>
+
+  <script>
+    const form = document.querySelector("#auth-form");
+    const button = document.querySelector("#submit");
+    const status = document.querySelector("#status");
+    const brandSelect = document.querySelector("#brand");
+    const countrySelect = document.querySelector("#country");
+    const loginUrlOutput = document.querySelector("#login-url");
+    const result = document.querySelector("#result");
+    const code = document.querySelector("#code");
+    const responseSection = document.querySelector("#response-section");
+    const responseOutput = document.querySelector("#response");
+    let brands = {};
+    let loginUrl = "";
+
+    function updateLoginUrl() {
+      const brand = brands[brandSelect.value];
+      const region = brand && brand.countries[countrySelect.value];
+      if (!brand || !region) {
+        loginUrl = "";
+        loginUrlOutput.textContent = "Select a brand and region.";
+        button.disabled = true;
+        return;
+      }
+
+      const url = new URL(`${brand.oauth_url}/am/oauth2/authorize`);
+      const params = new URLSearchParams({
+        client_id: region.client_id,
+        response_type: "code",
+        redirect_uri: `${brand.scheme}://oauth2redirect/${countrySelect.value.toLowerCase()}`,
+        scope: "openid profile email",
+        locale: region.locale
+      });
+      url.search = params.toString().replace(/\+/g, "%20");
+      loginUrl = url.toString();
+      loginUrlOutput.textContent = loginUrl;
+      button.disabled = false;
+    }
+
+    brandSelect.addEventListener("change", () => {
+      countrySelect.replaceChildren(new Option("Select a country or region", ""));
+      const brand = brands[brandSelect.value];
+      if (brand) {
+        for (const [country, region] of Object.entries(brand.countries)) {
+          const option = new Option(`${country} (${region.locale})`, country);
+          countrySelect.add(option);
+        }
+      }
+      countrySelect.disabled = !brand;
+      updateLoginUrl();
+    });
+    countrySelect.addEventListener("change", updateLoginUrl);
+
+    async function loadBrands() {
+      try {
+        const response = await fetch("/manual/brands.json", { cache: "no-store" });
+        if (!response.ok) {
+          throw new Error(`Brand configuration request failed: HTTP ${response.status}`);
+        }
+        brands = await response.json();
+        brandSelect.replaceChildren(new Option("Select a brand", ""));
+        for (const brandName of Object.keys(brands)) {
+          brandSelect.add(new Option(brandName, brandName));
+        }
+        brandSelect.disabled = false;
+        status.textContent = "Select your Stellantis brand and country/region.";
+      } catch (error) {
+        status.textContent = "Could not load brand configuration.";
+        responseOutput.textContent = String(error);
+        responseSection.hidden = false;
+      }
+    }
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (!loginUrl) return;
+      button.disabled = true;
+      status.textContent = "Request in progress...";
+      result.hidden = true;
+      responseSection.hidden = true;
+      code.textContent = "";
+      responseOutput.textContent = "";
+
+      const payload = {
+        url: loginUrl,
+        email: form.elements.email.value,
+        password: form.elements.password.value
+      };
+
+      try {
+        const response = await fetch("/", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+          cache: "no-store"
+        });
+        const body = await response.text();
+        let parsed;
+        try {
+          parsed = JSON.parse(body);
+        } catch {
+          parsed = null;
+        }
+
+        status.textContent = `HTTP ${response.status} ${response.statusText}`;
+        if (response.ok && parsed && parsed.code) {
+          code.textContent = parsed.code;
+          result.hidden = false;
+        }
+        responseOutput.textContent = body || "(empty response body)";
+        responseSection.hidden = false;
+      } catch (error) {
+        status.textContent = "The request did not receive an HTTP response.";
+        responseOutput.textContent = String(error);
+        responseSection.hidden = false;
+      } finally {
+        form.elements.password.value = "";
+        button.disabled = false;
+      }
+    });
+
+    loadBrands();
+  </script>
+</body>
+</html>
