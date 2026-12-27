@@ -1,4 +1,5 @@
 import ast
+import json
 import os
 from pathlib import Path
 import re
@@ -72,6 +73,22 @@ class WorkerHelperTests(unittest.TestCase):
         with patch.dict(os.environ, {"TIMEOUT_PAGE": "0"}):
             with self.assertRaisesRegex(ValueError, "greater than zero"):
                 configured_timeout("TIMEOUT_PAGE", 50000)
+
+    def test_manual_brand_data_contains_only_public_oauth_configuration(self):
+        brands = json.loads(
+            Path(__file__).with_name("manual-brands.json").read_text()
+        )
+        is_login_url = self.helpers["is_login_url"]
+        self.assertEqual(
+            set(brands),
+            {"MyPeugeot", "MyCitroen", "MyDS", "MyOpel", "MyVauxhall"},
+        )
+        for brand in brands.values():
+            self.assertTrue(is_login_url(brand["oauth_url"]))
+            self.assertNotIn("client_secret", json.dumps(brand))
+            self.assertTrue(brand["countries"])
+            for region in brand["countries"].values():
+                self.assertEqual(set(region), {"locale", "client_id"})
 
 
 if __name__ == "__main__":

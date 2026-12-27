@@ -34,6 +34,7 @@ RUN playwright install chromium
 
 COPY main.py .
 COPY manual.html .
+COPY manual-brands.json .
 
 EXPOSE 3000
 

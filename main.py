@@ -63,6 +63,17 @@ async def manual_test_page():
         },
     )
 
+@app.get("/manual/brands.json")
+async def manual_brand_options():
+    return FileResponse(
+        Path(__file__).with_name("manual-brands.json"),
+        media_type="application/json",
+        headers={
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
 def log_process(message, process_id, force=False):
     if force:
         print(f"[{process_id}] {message}", flush=True)

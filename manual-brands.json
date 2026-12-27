@@ -1,0 +1,848 @@
+{
+  "MyPeugeot": {
+    "oauth_url": "https://idpcvs.peugeot.com",
+    "scheme": "mymap",
+    "countries": {
+      "GB": {
+        "locale": "en-GB",
+        "client_id": "1eebc2d5-5df3-459b-a624-20abfcf82530"
+      },
+      "AR": {
+        "locale": "es-AR",
+        "client_id": "1eebc2d5-5df3-459b-a624-20abfcf82530"
+      },
+      "AT": {
+        "locale": "de-AT",
+        "client_id": "1eebc2d5-5df3-459b-a624-20abfcf82530"
+      },
+      "AU": {
+        "locale": "en-AU",
+        "client_id": "1eebc2d5-5df3-459b-a624-20abfcf82530"
+      },
+      "BE": {
+        "locale": "fr-BE",
+        "client_id": "1eebc2d5-5df3-459b-a624-20abfcf82530"
+      },
+      "BG": {
+        "locale": "bg-BG",
+        "client_id": "1eebc2d5-5df3-459b-a624-20abfcf82530"
+      },
+      "BR": {
+        "locale": "pt-BR",
+        "client_id": "4166e1cd-f2c1-4a8b-af4a-889a43ed06bd"
+      },
+      "CH": {
+        "locale": "fr-CH",
+        "client_id": "1eebc2d5-5df3-459b-a624-20abfcf82530"
+      },
+      "CL": {
+        "locale": "es-CL",
+        "client_id": "4166e1cd-f2c1-4a8b-af4a-889a43ed06bd"
+      },
+      "CO": {
+        "locale": "es-CO",
+        "client_id": "1eebc2d5-5df3-459b-a624-20abfcf82530"
+      },
+      "CY": {
+        "locale": "en-CY",
+        "client_id": "1eebc2d5-5df3-459b-a624-20abfcf82530"
+      },
+      "CZ": {
+        "locale": "cs-CZ",
+        "client_id": "1eebc2d5-5df3-459b-a624-20abfcf82530"
+      },
+      "DE": {
+        "locale": "de-DE",
+        "client_id": "1eebc2d5-5df3-459b-a624-20abfcf82530"
+      },
+      "DK": {
+        "locale": "da-DK",
+        "client_id": "1eebc2d5-5df3-459b-a624-20abfcf82530"
+      },
+      "DZ": {
+        "locale": "fr-DZ",
+        "client_id": "1eebc2d5-5df3-459b-a624-20abfcf82530"
+      },
+      "EE": {
+        "locale": "et-EE",
+        "client_id": "1eebc2d5-5df3-459b-a624-20abfcf82530"
+      },
+      "ES": {
+        "locale": "es-ES",
+        "client_id": "1eebc2d5-5df3-459b-a624-20abfcf82530"
+      },
+      "FI": {
+        "locale": "fi-FI",
+        "client_id": "1eebc2d5-5df3-459b-a624-20abfcf82530"
+      },
+      "FR": {
+        "locale": "fr-FR",
+        "client_id": "1eebc2d5-5df3-459b-a624-20abfcf82530"
+      },
+      "GF": {
+        "locale": "fr-GF",
+        "client_id": "1eebc2d5-5df3-459b-a624-20abfcf82530"
+      },
+      "GP": {
+        "locale": "fr-GP",
+        "client_id": "1eebc2d5-5df3-459b-a624-20abfcf82530"
+      },
+      "GR": {
+        "locale": "el-GR",
+        "client_id": "1eebc2d5-5df3-459b-a624-20abfcf82530"
+      },
+      "HR": {
+        "locale": "hr-HR",
+        "client_id": "1eebc2d5-5df3-459b-a624-20abfcf82530"
+      },
+      "HU": {
+        "locale": "hu-HU",
+        "client_id": "1eebc2d5-5df3-459b-a624-20abfcf82530"
+      },
+      "IE": {
+        "locale": "en-IE",
+        "client_id": "1eebc2d5-5df3-459b-a624-20abfcf82530"
+      },
+      "IS": {
+        "locale": "en-IS",
+        "client_id": "1eebc2d5-5df3-459b-a624-20abfcf82530"
+      },
+      "IT": {
+        "locale": "it-IT",
+        "client_id": "1eebc2d5-5df3-459b-a624-20abfcf82530"
+      },
+      "JP": {
+        "locale": "ja-JP",
+        "client_id": "1eebc2d5-5df3-459b-a624-20abfcf82530"
+      },
+      "KR": {
+        "locale": "ko-KR",
+        "client_id": "1eebc2d5-5df3-459b-a624-20abfcf82530"
+      },
+      "LT": {
+        "locale": "lt-LT",
+        "client_id": "4166e1cd-f2c1-4a8b-af4a-889a43ed06bd"
+      },
+      "LU": {
+        "locale": "fr-LU",
+        "client_id": "1eebc2d5-5df3-459b-a624-20abfcf82530"
+      },
+      "LV": {
+        "locale": "lv-LV",
+        "client_id": "4166e1cd-f2c1-4a8b-af4a-889a43ed06bd"
+      },
+      "MA": {
+        "locale": "fr-MA",
+        "client_id": "1eebc2d5-5df3-459b-a624-20abfcf82530"
+      },
+      "MQ": {
+        "locale": "fr-MQ",
+        "client_id": "1eebc2d5-5df3-459b-a624-20abfcf82530"
+      },
+      "MT": {
+        "locale": "en-MT",
+        "client_id": "1eebc2d5-5df3-459b-a624-20abfcf82530"
+      },
+      "MX": {
+        "locale": "es-MX",
+        "client_id": "1eebc2d5-5df3-459b-a624-20abfcf82530"
+      },
+      "MY": {
+        "locale": "en-MY",
+        "client_id": "4166e1cd-f2c1-4a8b-af4a-889a43ed06bd"
+      },
+      "NL": {
+        "locale": "nl-NL",
+        "client_id": "1eebc2d5-5df3-459b-a624-20abfcf82530"
+      },
+      "NO": {
+        "locale": "nb-NO",
+        "client_id": "1eebc2d5-5df3-459b-a624-20abfcf82530"
+      },
+      "NZ": {
+        "locale": "en-NZ",
+        "client_id": "4166e1cd-f2c1-4a8b-af4a-889a43ed06bd"
+      },
+      "PE": {
+        "locale": "es-PE",
+        "client_id": "4166e1cd-f2c1-4a8b-af4a-889a43ed06bd"
+      },
+      "PH": {
+        "locale": "en-PH",
+        "client_id": "4166e1cd-f2c1-4a8b-af4a-889a43ed06bd"
+      },
+      "PL": {
+        "locale": "pl-PL",
+        "client_id": "4166e1cd-f2c1-4a8b-af4a-889a43ed06bd"
+      },
+      "PT": {
+        "locale": "pt-PT",
+        "client_id": "4166e1cd-f2c1-4a8b-af4a-889a43ed06bd"
+      },
+      "RE": {
+        "locale": "fr-RE",
+        "client_id": "4166e1cd-f2c1-4a8b-af4a-889a43ed06bd"
+      },
+      "RO": {
+        "locale": "ro-RO",
+        "client_id": "4166e1cd-f2c1-4a8b-af4a-889a43ed06bd"
+      },
+      "RU": {
+        "locale": "ru-RU",
+        "client_id": "4166e1cd-f2c1-4a8b-af4a-889a43ed06bd"
+      },
+      "SE": {
+        "locale": "sv-SE",
+        "client_id": "4166e1cd-f2c1-4a8b-af4a-889a43ed06bd"
+      },
+      "SG": {
+        "locale": "en-SG",
+        "client_id": "4166e1cd-f2c1-4a8b-af4a-889a43ed06bd"
+      },
+      "SI": {
+        "locale": "sl-SI",
+        "client_id": "4166e1cd-f2c1-4a8b-af4a-889a43ed06bd"
+      },
+      "SK": {
+        "locale": "sk-SK",
+        "client_id": "4166e1cd-f2c1-4a8b-af4a-889a43ed06bd"
+      },
+      "TH": {
+        "locale": "en-TH",
+        "client_id": "4166e1cd-f2c1-4a8b-af4a-889a43ed06bd"
+      },
+      "TN": {
+        "locale": "fr-TN",
+        "client_id": "4166e1cd-f2c1-4a8b-af4a-889a43ed06bd"
+      },
+      "TR": {
+        "locale": "tr-TR",
+        "client_id": "4166e1cd-f2c1-4a8b-af4a-889a43ed06bd"
+      },
+      "TW": {
+        "locale": "en-TW",
+        "client_id": "4166e1cd-f2c1-4a8b-af4a-889a43ed06bd"
+      },
+      "UA": {
+        "locale": "uk-UA",
+        "client_id": "4166e1cd-f2c1-4a8b-af4a-889a43ed06bd"
+      },
+      "UY": {
+        "locale": "es-UY",
+        "client_id": "4166e1cd-f2c1-4a8b-af4a-889a43ed06bd"
+      },
+      "ZA": {
+        "locale": "en-ZA",
+        "client_id": "4166e1cd-f2c1-4a8b-af4a-889a43ed06bd"
+      }
+    }
+  },
+  "MyCitroen": {
+    "oauth_url": "https://idpcvs.citroen.com",
+    "scheme": "mymacsdk",
+    "countries": {
+      "GB": {
+        "locale": "en-GB",
+        "client_id": "5364defc-80e6-447b-bec6-4af8d1542cae"
+      },
+      "AR": {
+        "locale": "es-AR",
+        "client_id": "5364defc-80e6-447b-bec6-4af8d1542cae"
+      },
+      "AT": {
+        "locale": "de-AT",
+        "client_id": "5364defc-80e6-447b-bec6-4af8d1542cae"
+      },
+      "AU": {
+        "locale": "en-AU",
+        "client_id": "5364defc-80e6-447b-bec6-4af8d1542cae"
+      },
+      "BE": {
+        "locale": "fr-BE",
+        "client_id": "5364defc-80e6-447b-bec6-4af8d1542cae"
+      },
+      "BG": {
+        "locale": "bg-BG",
+        "client_id": "5364defc-80e6-447b-bec6-4af8d1542cae"
+      },
+      "BN": {
+        "locale": "en-BN",
+        "client_id": "5364defc-80e6-447b-bec6-4af8d1542cae"
+      },
+      "BR": {
+        "locale": "pt-BR",
+        "client_id": "5364defc-80e6-447b-bec6-4af8d1542cae"
+      },
+      "CH": {
+        "locale": "de-CH",
+        "client_id": "5364defc-80e6-447b-bec6-4af8d1542cae"
+      },
+      "CL": {
+        "locale": "es-CL",
+        "client_id": "5364defc-80e6-447b-bec6-4af8d1542cae"
+      },
+      "CO": {
+        "locale": "es-CO",
+        "client_id": "5364defc-80e6-447b-bec6-4af8d1542cae"
+      },
+      "CR": {
+        "locale": "es-CR",
+        "client_id": "5364defc-80e6-447b-bec6-4af8d1542cae"
+      },
+      "CY": {
+        "locale": "en-CY",
+        "client_id": "5364defc-80e6-447b-bec6-4af8d1542cae"
+      },
+      "CZ": {
+        "locale": "cs-CZ",
+        "client_id": "5364defc-80e6-447b-bec6-4af8d1542cae"
+      },
+      "DE": {
+        "locale": "de-DE",
+        "client_id": "5364defc-80e6-447b-bec6-4af8d1542cae"
+      },
+      "DK": {
+        "locale": "da-DK",
+        "client_id": "5364defc-80e6-447b-bec6-4af8d1542cae"
+      },
+      "DZ": {
+        "locale": "fr-DZ",
+        "client_id": "5364defc-80e6-447b-bec6-4af8d1542cae"
+      },
+      "EC": {
+        "locale": "es-EC",
+        "client_id": "5364defc-80e6-447b-bec6-4af8d1542cae"
+      },
+      "EE": {
+        "locale": "et-EE",
+        "client_id": "5364defc-80e6-447b-bec6-4af8d1542cae"
+      },
+      "ES": {
+        "locale": "es-ES",
+        "client_id": "5364defc-80e6-447b-bec6-4af8d1542cae"
+      },
+      "FI": {
+        "locale": "fi-FI",
+        "client_id": "5364defc-80e6-447b-bec6-4af8d1542cae"
+      },
+      "FR": {
+        "locale": "fr-FR",
+        "client_id": "5364defc-80e6-447b-bec6-4af8d1542cae"
+      },
+      "GF": {
+        "locale": "fr-GF",
+        "client_id": "5364defc-80e6-447b-bec6-4af8d1542cae"
+      },
+      "GP": {
+        "locale": "fr-GP",
+        "client_id": "5364defc-80e6-447b-bec6-4af8d1542cae"
+      },
+      "GR": {
+        "locale": "el-GR",
+        "client_id": "5364defc-80e6-447b-bec6-4af8d1542cae"
+      },
+      "HR": {
+        "locale": "hr-HR",
+        "client_id": "5364defc-80e6-447b-bec6-4af8d1542cae"
+      },
+      "HU": {
+        "locale": "hu-HU",
+        "client_id": "5364defc-80e6-447b-bec6-4af8d1542cae"
+      },
+      "IE": {
+        "locale": "en-IE",
+        "client_id": "5364defc-80e6-447b-bec6-4af8d1542cae"
+      },
+      "IN": {
+        "locale": "en-IN",
+        "client_id": "5364defc-80e6-447b-bec6-4af8d1542cae"
+      },
+      "IR": {
+        "locale": "fa-IR",
+        "client_id": "5364defc-80e6-447b-bec6-4af8d1542cae"
+      },
+      "IS": {
+        "locale": "en-IS",
+        "client_id": "5364defc-80e6-447b-bec6-4af8d1542cae"
+      },
+      "IT": {
+        "locale": "it-IT",
+        "client_id": "5364defc-80e6-447b-bec6-4af8d1542cae"
+      },
+      "JP": {
+        "locale": "ja-JP",
+        "client_id": "49799a4b-f335-4de2-bafb-e198a3f54ef9"
+      },
+      "KR": {
+        "locale": "ko-KR",
+        "client_id": "49799a4b-f335-4de2-bafb-e198a3f54ef9"
+      },
+      "LB": {
+        "locale": "en-LB",
+        "client_id": "49799a4b-f335-4de2-bafb-e198a3f54ef9"
+      },
+      "LT": {
+        "locale": "lt-LT",
+        "client_id": "49799a4b-f335-4de2-bafb-e198a3f54ef9"
+      },
+      "LU": {
+        "locale": "fr-LU",
+        "client_id": "49799a4b-f335-4de2-bafb-e198a3f54ef9"
+      },
+      "LV": {
+        "locale": "lv-LV",
+        "client_id": "49799a4b-f335-4de2-bafb-e198a3f54ef9"
+      },
+      "MA": {
+        "locale": "fr-MA",
+        "client_id": "49799a4b-f335-4de2-bafb-e198a3f54ef9"
+      },
+      "MQ": {
+        "locale": "fr-MQ",
+        "client_id": "49799a4b-f335-4de2-bafb-e198a3f54ef9"
+      },
+      "MT": {
+        "locale": "en-MT",
+        "client_id": "49799a4b-f335-4de2-bafb-e198a3f54ef9"
+      },
+      "MY": {
+        "locale": "en-MY",
+        "client_id": "49799a4b-f335-4de2-bafb-e198a3f54ef9"
+      },
+      "NC": {
+        "locale": "fr-NC",
+        "client_id": "49799a4b-f335-4de2-bafb-e198a3f54ef9"
+      },
+      "NL": {
+        "locale": "nl-NL",
+        "client_id": "49799a4b-f335-4de2-bafb-e198a3f54ef9"
+      },
+      "NO": {
+        "locale": "nb-NO",
+        "client_id": "49799a4b-f335-4de2-bafb-e198a3f54ef9"
+      },
+      "NZ": {
+        "locale": "en-NZ",
+        "client_id": "49799a4b-f335-4de2-bafb-e198a3f54ef9"
+      },
+      "PE": {
+        "locale": "es-PE",
+        "client_id": "49799a4b-f335-4de2-bafb-e198a3f54ef9"
+      },
+      "PL": {
+        "locale": "pl-PL",
+        "client_id": "49799a4b-f335-4de2-bafb-e198a3f54ef9"
+      },
+      "PT": {
+        "locale": "pt-PT",
+        "client_id": "49799a4b-f335-4de2-bafb-e198a3f54ef9"
+      },
+      "PY": {
+        "locale": "es-PY",
+        "client_id": "49799a4b-f335-4de2-bafb-e198a3f54ef9"
+      },
+      "RE": {
+        "locale": "fr-RE",
+        "client_id": "49799a4b-f335-4de2-bafb-e198a3f54ef9"
+      },
+      "RO": {
+        "locale": "ro-RO",
+        "client_id": "49799a4b-f335-4de2-bafb-e198a3f54ef9"
+      },
+      "RS": {
+        "locale": "sr-RS",
+        "client_id": "49799a4b-f335-4de2-bafb-e198a3f54ef9"
+      },
+      "RU": {
+        "locale": "ru-RU",
+        "client_id": "49799a4b-f335-4de2-bafb-e198a3f54ef9"
+      },
+      "SE": {
+        "locale": "sv-SE",
+        "client_id": "49799a4b-f335-4de2-bafb-e198a3f54ef9"
+      },
+      "SG": {
+        "locale": "en-SG",
+        "client_id": "49799a4b-f335-4de2-bafb-e198a3f54ef9"
+      },
+      "SI": {
+        "locale": "sl-SI",
+        "client_id": "49799a4b-f335-4de2-bafb-e198a3f54ef9"
+      },
+      "SK": {
+        "locale": "sk-SK",
+        "client_id": "49799a4b-f335-4de2-bafb-e198a3f54ef9"
+      },
+      "TN": {
+        "locale": "fr-TN",
+        "client_id": "49799a4b-f335-4de2-bafb-e198a3f54ef9"
+      },
+      "TR": {
+        "locale": "tr-TR",
+        "client_id": "49799a4b-f335-4de2-bafb-e198a3f54ef9"
+      },
+      "TW": {
+        "locale": "zh-TW",
+        "client_id": "49799a4b-f335-4de2-bafb-e198a3f54ef9"
+      },
+      "UA": {
+        "locale": "uk-UA",
+        "client_id": "49799a4b-f335-4de2-bafb-e198a3f54ef9"
+      },
+      "UY": {
+        "locale": "es-UY",
+        "client_id": "49799a4b-f335-4de2-bafb-e198a3f54ef9"
+      },
+      "ZA": {
+        "locale": "en-ZA",
+        "client_id": "49799a4b-f335-4de2-bafb-e198a3f54ef9"
+      }
+    }
+  },
+  "MyDS": {
+    "oauth_url": "https://idpcvs.driveds.com",
+    "scheme": "mymdssdk",
+    "countries": {
+      "GB": {
+        "locale": "en-GB",
+        "client_id": "cbf74ee7-a303-4c3d-aba3-29f5994e2dfa"
+      },
+      "AR": {
+        "locale": "es-AR",
+        "client_id": "cbf74ee7-a303-4c3d-aba3-29f5994e2dfa"
+      },
+      "AT": {
+        "locale": "de-AT",
+        "client_id": "cbf74ee7-a303-4c3d-aba3-29f5994e2dfa"
+      },
+      "BE": {
+        "locale": "fr-BE",
+        "client_id": "cbf74ee7-a303-4c3d-aba3-29f5994e2dfa"
+      },
+      "BG": {
+        "locale": "bg-BG",
+        "client_id": "cbf74ee7-a303-4c3d-aba3-29f5994e2dfa"
+      },
+      "BN": {
+        "locale": "en-BN",
+        "client_id": "cbf74ee7-a303-4c3d-aba3-29f5994e2dfa"
+      },
+      "CH": {
+        "locale": "de-CH",
+        "client_id": "cbf74ee7-a303-4c3d-aba3-29f5994e2dfa"
+      },
+      "CL": {
+        "locale": "es-CL",
+        "client_id": "cbf74ee7-a303-4c3d-aba3-29f5994e2dfa"
+      },
+      "CO": {
+        "locale": "es-CO",
+        "client_id": "cbf74ee7-a303-4c3d-aba3-29f5994e2dfa"
+      },
+      "CZ": {
+        "locale": "cs-CZ",
+        "client_id": "cbf74ee7-a303-4c3d-aba3-29f5994e2dfa"
+      },
+      "DE": {
+        "locale": "de-DE",
+        "client_id": "cbf74ee7-a303-4c3d-aba3-29f5994e2dfa"
+      },
+      "DK": {
+        "locale": "da-DK",
+        "client_id": "cbf74ee7-a303-4c3d-aba3-29f5994e2dfa"
+      },
+      "ES": {
+        "locale": "es-ES",
+        "client_id": "cbf74ee7-a303-4c3d-aba3-29f5994e2dfa"
+      },
+      "FI": {
+        "locale": "fi-FI",
+        "client_id": "cbf74ee7-a303-4c3d-aba3-29f5994e2dfa"
+      },
+      "FR": {
+        "locale": "fr-FR",
+        "client_id": "cbf74ee7-a303-4c3d-aba3-29f5994e2dfa"
+      },
+      "GF": {
+        "locale": "fr-GF",
+        "client_id": "cbf74ee7-a303-4c3d-aba3-29f5994e2dfa"
+      },
+      "GP": {
+        "locale": "fr-GP",
+        "client_id": "cbf74ee7-a303-4c3d-aba3-29f5994e2dfa"
+      },
+      "GR": {
+        "locale": "el-GR",
+        "client_id": "cbf74ee7-a303-4c3d-aba3-29f5994e2dfa"
+      },
+      "HR": {
+        "locale": "hr-HR",
+        "client_id": "cbf74ee7-a303-4c3d-aba3-29f5994e2dfa"
+      },
+      "HU": {
+        "locale": "hu-HU",
+        "client_id": "cbf74ee7-a303-4c3d-aba3-29f5994e2dfa"
+      },
+      "IE": {
+        "locale": "en-IE",
+        "client_id": "cbf74ee7-a303-4c3d-aba3-29f5994e2dfa"
+      },
+      "IT": {
+        "locale": "it-IT",
+        "client_id": "cbf74ee7-a303-4c3d-aba3-29f5994e2dfa"
+      },
+      "JP": {
+        "locale": "ja-JP",
+        "client_id": "cbf74ee7-a303-4c3d-aba3-29f5994e2dfa"
+      },
+      "KR": {
+        "locale": "ko-KR",
+        "client_id": "cbf74ee7-a303-4c3d-aba3-29f5994e2dfa"
+      },
+      "LU": {
+        "locale": "fr-LU",
+        "client_id": "cbf74ee7-a303-4c3d-aba3-29f5994e2dfa"
+      },
+      "MA": {
+        "locale": "fr-MA",
+        "client_id": "cbf74ee7-a303-4c3d-aba3-29f5994e2dfa"
+      },
+      "MQ": {
+        "locale": "fr-MQ",
+        "client_id": "cbf74ee7-a303-4c3d-aba3-29f5994e2dfa"
+      },
+      "MY": {
+        "locale": "en-MY",
+        "client_id": "cbf74ee7-a303-4c3d-aba3-29f5994e2dfa"
+      },
+      "NC": {
+        "locale": "fr-NC",
+        "client_id": "cbf74ee7-a303-4c3d-aba3-29f5994e2dfa"
+      },
+      "NL": {
+        "locale": "nl-NL",
+        "client_id": "cbf74ee7-a303-4c3d-aba3-29f5994e2dfa"
+      },
+      "NO": {
+        "locale": "nb-NO",
+        "client_id": "cbf74ee7-a303-4c3d-aba3-29f5994e2dfa"
+      },
+      "PL": {
+        "locale": "pl-PL",
+        "client_id": "cbf74ee7-a303-4c3d-aba3-29f5994e2dfa"
+      },
+      "PT": {
+        "locale": "pt-PT",
+        "client_id": "cbf74ee7-a303-4c3d-aba3-29f5994e2dfa"
+      },
+      "RE": {
+        "locale": "fr-RE",
+        "client_id": "ce43f260-dea6-4471-a473-96950d1ccf67"
+      },
+      "RO": {
+        "locale": "ro-RO",
+        "client_id": "ce43f260-dea6-4471-a473-96950d1ccf67"
+      },
+      "RU": {
+        "locale": "ru-RU",
+        "client_id": "ce43f260-dea6-4471-a473-96950d1ccf67"
+      },
+      "SE": {
+        "locale": "sv-SE",
+        "client_id": "ce43f260-dea6-4471-a473-96950d1ccf67"
+      },
+      "SG": {
+        "locale": "en-SG",
+        "client_id": "ce43f260-dea6-4471-a473-96950d1ccf67"
+      },
+      "SI": {
+        "locale": "sl-SI",
+        "client_id": "ce43f260-dea6-4471-a473-96950d1ccf67"
+      },
+      "SK": {
+        "locale": "sk-SK",
+        "client_id": "ce43f260-dea6-4471-a473-96950d1ccf67"
+      },
+      "TN": {
+        "locale": "fr-TN",
+        "client_id": "ce43f260-dea6-4471-a473-96950d1ccf67"
+      },
+      "TR": {
+        "locale": "tr-TR",
+        "client_id": "ce43f260-dea6-4471-a473-96950d1ccf67"
+      }
+    }
+  },
+  "MyOpel": {
+    "oauth_url": "https://idpcvs.opel.com",
+    "scheme": "mymopsdk",
+    "countries": {
+      "AT": {
+        "locale": "de-AT",
+        "client_id": "07364655-93cb-4194-8158-6b035ac2c24c"
+      },
+      "BE": {
+        "locale": "fr-BE",
+        "client_id": "07364655-93cb-4194-8158-6b035ac2c24c"
+      },
+      "BG": {
+        "locale": "bg-BG",
+        "client_id": "07364655-93cb-4194-8158-6b035ac2c24c"
+      },
+      "CH": {
+        "locale": "fr-CH",
+        "client_id": "07364655-93cb-4194-8158-6b035ac2c24c"
+      },
+      "CZ": {
+        "locale": "cs-CZ",
+        "client_id": "07364655-93cb-4194-8158-6b035ac2c24c"
+      },
+      "DE": {
+        "locale": "de-DE",
+        "client_id": "07364655-93cb-4194-8158-6b035ac2c24c"
+      },
+      "DK": {
+        "locale": "da-DK",
+        "client_id": "07364655-93cb-4194-8158-6b035ac2c24c"
+      },
+      "EE": {
+        "locale": "et-EE",
+        "client_id": "a009239a-ed2a-49f9-9e6f-3f59703d469d"
+      },
+      "ES": {
+        "locale": "es-ES",
+        "client_id": "07364655-93cb-4194-8158-6b035ac2c24c"
+      },
+      "FI": {
+        "locale": "fi-FI",
+        "client_id": "07364655-93cb-4194-8158-6b035ac2c24c"
+      },
+      "FR": {
+        "locale": "fr-FR",
+        "client_id": "07364655-93cb-4194-8158-6b035ac2c24c"
+      },
+      "GF": {
+        "locale": "fr-GF",
+        "client_id": "07364655-93cb-4194-8158-6b035ac2c24c"
+      },
+      "GP": {
+        "locale": "fr-GP",
+        "client_id": "07364655-93cb-4194-8158-6b035ac2c24c"
+      },
+      "GR": {
+        "locale": "el-GR",
+        "client_id": "07364655-93cb-4194-8158-6b035ac2c24c"
+      },
+      "HR": {
+        "locale": "hr-HR",
+        "client_id": "07364655-93cb-4194-8158-6b035ac2c24c"
+      },
+      "HU": {
+        "locale": "hu-HU",
+        "client_id": "07364655-93cb-4194-8158-6b035ac2c24c"
+      },
+      "IE": {
+        "locale": "en-IE",
+        "client_id": "07364655-93cb-4194-8158-6b035ac2c24c"
+      },
+      "IS": {
+        "locale": "en-IS",
+        "client_id": "07364655-93cb-4194-8158-6b035ac2c24c"
+      },
+      "IT": {
+        "locale": "it-IT",
+        "client_id": "07364655-93cb-4194-8158-6b035ac2c24c"
+      },
+      "JP": {
+        "locale": "ja-JP",
+        "client_id": "07364655-93cb-4194-8158-6b035ac2c24c"
+      },
+      "LT": {
+        "locale": "lt-LT",
+        "client_id": "a009239a-ed2a-49f9-9e6f-3f59703d469d"
+      },
+      "LU": {
+        "locale": "fr-LU",
+        "client_id": "07364655-93cb-4194-8158-6b035ac2c24c"
+      },
+      "LV": {
+        "locale": "lv-LV",
+        "client_id": "a009239a-ed2a-49f9-9e6f-3f59703d469d"
+      },
+      "MQ": {
+        "locale": "fr-MQ",
+        "client_id": "07364655-93cb-4194-8158-6b035ac2c24c"
+      },
+      "MT": {
+        "locale": "en-MT",
+        "client_id": "a009239a-ed2a-49f9-9e6f-3f59703d469d"
+      },
+      "NL": {
+        "locale": "nl-NL",
+        "client_id": "07364655-93cb-4194-8158-6b035ac2c24c"
+      },
+      "NO": {
+        "locale": "nb-NO",
+        "client_id": "07364655-93cb-4194-8158-6b035ac2c24c"
+      },
+      "NZ": {
+        "locale": "en-NZ",
+        "client_id": "a009239a-ed2a-49f9-9e6f-3f59703d469d"
+      },
+      "PL": {
+        "locale": "pl-PL",
+        "client_id": "07364655-93cb-4194-8158-6b035ac2c24c"
+      },
+      "PT": {
+        "locale": "pt-PT",
+        "client_id": "07364655-93cb-4194-8158-6b035ac2c24c"
+      },
+      "RE": {
+        "locale": "fr-RE",
+        "client_id": "07364655-93cb-4194-8158-6b035ac2c24c"
+      },
+      "RO": {
+        "locale": "ro-RO",
+        "client_id": "07364655-93cb-4194-8158-6b035ac2c24c"
+      },
+      "RU": {
+        "locale": "ru-RU",
+        "client_id": "07364655-93cb-4194-8158-6b035ac2c24c"
+      },
+      "SE": {
+        "locale": "sv-SE",
+        "client_id": "07364655-93cb-4194-8158-6b035ac2c24c"
+      },
+      "SG": {
+        "locale": "en-SG",
+        "client_id": "07364655-93cb-4194-8158-6b035ac2c24c"
+      },
+      "SI": {
+        "locale": "sl-SI",
+        "client_id": "07364655-93cb-4194-8158-6b035ac2c24c"
+      },
+      "SK": {
+        "locale": "sk-SK",
+        "client_id": "07364655-93cb-4194-8158-6b035ac2c24c"
+      },
+      "TR": {
+        "locale": "tr-TR",
+        "client_id": "07364655-93cb-4194-8158-6b035ac2c24c"
+      },
+      "TW": {
+        "locale": "zh-TW",
+        "client_id": "a009239a-ed2a-49f9-9e6f-3f59703d469d"
+      }
+    }
+  },
+  "MyVauxhall": {
+    "oauth_url": "https://idpcvs.vauxhall.co.uk",
+    "scheme": "mymvxsdk",
+    "countries": {
+      "GB": {
+        "locale": "en-GB",
+        "client_id": "122f3511-4f74-4a0c-bcda-af2f3b2e3a65"
+      }
+    }
+  }
+}
