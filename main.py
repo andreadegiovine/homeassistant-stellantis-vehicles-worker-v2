@@ -361,6 +361,39 @@ async def fetch(request: Request):
                 "authorize": '#cvs_from input[type="submit"]',
             }
 
+            async def inspect_input(field_name, selector):
+                matched = page.locator(selector)
+                count = await matched.count()
+                if count == 0:
+                    log_process(f"Input diagnostic {field_name}: matches=0", process_id, True)
+                    return matched.first
+
+                locator = matched.first
+                state = await locator.evaluate(
+                    """element => {
+                        const style = getComputedStyle(element);
+                        return {
+                            tag: element.tagName,
+                            name: element.getAttribute("name"),
+                            type: element.getAttribute("type"),
+                            visible: element.getClientRects().length > 0 &&
+                                style.visibility !== "hidden" && style.display !== "none",
+                            disabled: Boolean(element.disabled),
+                            readOnly: Boolean(element.readOnly),
+                            ariaDisabled: element.getAttribute("aria-disabled")
+                        };
+                    }"""
+                )
+                log_process(
+                    f"Input diagnostic {field_name}: matches={count} "
+                    f"tag={state['tag']} name={state['name']} type={state['type']} "
+                    f"visible={state['visible']} disabled={state['disabled']} "
+                    f"read_only={state['readOnly']} aria_disabled={state['ariaDisabled']}",
+                    process_id,
+                    True,
+                )
+                return locator
+
             step = "wait for login form"
             log_process("Waiting for login form...", process_id, debug)
             await trace_step(
@@ -376,14 +409,24 @@ async def fetch(request: Request):
 
             step = "fill credentials"
             log_process("Filling credentials...", process_id, debug)
+            email_input = await trace_step(
+                "inspect email input",
+                inspect_input("email", SELECTORS["email"]),
+                process_id,
+            )
             await trace_step(
                 "fill email field",
-                page.type(SELECTORS["email"], email, delay=50, timeout=action_timeout),
+                email_input.fill(email, timeout=action_timeout),
+                process_id,
+            )
+            password_input = await trace_step(
+                "inspect password input",
+                inspect_input("password", SELECTORS["password"]),
                 process_id,
             )
             await trace_step(
                 "fill password field",
-                page.type(SELECTORS["password"], password, delay=50, timeout=action_timeout),
+                password_input.fill(password, timeout=action_timeout),
                 process_id,
             )
 
